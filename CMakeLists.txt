@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
+# Run on macOS 12 and newer, not just the macOS version of the Mac that built it
+# (the music Mac may be on an older macOS than the coding Mac). Must be set before project().
+set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
 project(MAGE VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
@@ -14,15 +17,17 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
-# One JUCE plugin project generates both the VST3 and the standalone app.
+# One JUCE plugin project generates the VST3, the AAX (Pro Tools) and the standalone app.
 # The standalone wrapper also provides the audio-device setup window.
 juce_add_plugin(MAGE
     COMPANY_NAME "MAGE Audio"
     PRODUCT_NAME "MAGE"
+    ICON_BIG assets/brand/mage_icon.png
     BUNDLE_ID "com.mageaudio.mage"
     PLUGIN_MANUFACTURER_CODE MgAu
     PLUGIN_CODE Mage
-    FORMATS VST3 Standalone
+    FORMATS VST3 AAX Standalone
+    AAX_CATEGORY Harmonic
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
@@ -69,10 +74,12 @@ target_link_libraries(MAGE PRIVATE
 juce_add_plugin(MAGESpell
     COMPANY_NAME "MAGE Audio"
     PRODUCT_NAME "MAGE Spell"
+    ICON_BIG assets/brand/spell_icon.png
     BUNDLE_ID "com.mageaudio.spell"
     PLUGIN_MANUFACTURER_CODE MgAu
     PLUGIN_CODE Mspl
-    FORMATS VST3 Standalone
+    FORMATS VST3 AAX Standalone
+    AAX_CATEGORY Effect
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
@@ -108,12 +115,62 @@ target_link_libraries(MAGESpell PRIVATE
     juce::juce_recommended_warning_flags
 )
 
+# MAGE Attuner: guitar/bass tuner. The standalone app adds a floating desktop strip.
+juce_add_plugin(MAGEAttuner
+    COMPANY_NAME "MAGE Audio"
+    PRODUCT_NAME "MAGE Attuner"
+    BUNDLE_ID "com.mageaudio.attuner"
+    PLUGIN_MANUFACTURER_CODE MgAu
+    PLUGIN_CODE Matn
+    FORMATS VST3 AAX Standalone
+    AAX_CATEGORY None
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    ICON_BIG assets/brand/attuner_icon.png
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "MAGE Attuner listens to your instrument to tune it."
+)
+
+juce_generate_juce_header(MAGEAttuner)
+
+target_sources(MAGEAttuner PRIVATE
+    src/attuner/AttunerProcessor.cpp
+    src/attuner/AttunerEditor.cpp
+    src/attuner/DesktopStrip.cpp
+    src/attuner/DesktopNative.cpp
+    src/ui/Widgets.cpp
+)
+if(APPLE)
+    target_sources(MAGEAttuner PRIVATE src/attuner/DesktopNative.mm)
+    target_link_libraries(MAGEAttuner PRIVATE "-framework Carbon")
+endif()
+
+target_include_directories(MAGEAttuner PRIVATE src)
+
+target_compile_definitions(MAGEAttuner PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+)
+
+target_link_libraries(MAGEAttuner PRIVATE
+    MageAssets
+    juce::juce_audio_utils
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags
+    juce::juce_recommended_warning_flags
+)
+
 # JUCE ad-hoc signs each bundle and only then writes moduleinfo.json into the VST3
 # (and touches the standalone app's resources), so the bundles come out with a broken
 # signature that macOS and some DAWs reject. Re-sign each one as the very last
 # post-build step; these run after JUCE's own steps because they are added later.
 if(APPLE)
-    foreach(bundle_target IN ITEMS MAGE_VST3 MAGE_Standalone MAGESpell_VST3 MAGESpell_Standalone)
+    foreach(bundle_target IN ITEMS MAGE_VST3 MAGE_AAX MAGE_Standalone
+                                    MAGESpell_VST3 MAGESpell_AAX MAGESpell_Standalone
+                                    MAGEAttuner_VST3 MAGEAttuner_AAX MAGEAttuner_Standalone)
         add_custom_command(TARGET ${bundle_target} POST_BUILD
             COMMAND codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:${bundle_target}>"
             COMMAND codesign --verify --deep --strict "$<TARGET_BUNDLE_DIR:${bundle_target}>"

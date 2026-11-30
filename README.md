@@ -1,7 +1,7 @@
 # MAGE
 
 A modern high-gain guitar amp simulator inspired by boutique metal amplifiers, with a rune-inspired blue/pink UI.
-Built with JUCE 8 as a **VST3 plugin** and a **standalone app** (for playing at home without a DAW).
+Built with JUCE 8 as a **VST3 plugin**, an **AAX plugin** for Pro Tools (see `packaging/PRO_TOOLS_SIGNING.md`) and a **standalone app** (for playing at home without a DAW).
 
 ## Signal chain
 ```
