@@ -85,7 +85,7 @@ MainPanel::MainPanel(MageAudioProcessor& p)
       spellSwitch(p.state, "spellEnabled", violet),
       compSustain(p.state, "compSustain", "SUSTAIN", violet), compLevel(p.state, "compLevel", "LEVEL", violet),
       compOn(p.state, "compEnabled", "ON", violet), compParallel(p.state, "compParallel", "BLEND", violet),
-      cabRoomView(p)
+      orbButton(p.state), cabRoomView(p), orbRoomView(p)
 {
     setLookAndFeel(&lnf);
     setSize(designWidth, designHeight);
@@ -176,6 +176,8 @@ MainPanel::MainPanel(MageAudioProcessor& p)
         { &spellSwellSize, "spellSwellSize" }, { &spellSwellMix, "spellSwellMix" }, { &spellCast, "spellCast" }, { &spellSwitch, "spellEnabled" } };
     for (auto& l : cabRoomView.learnables())
         learnables.push_back(l);
+    for (auto& l : orbRoomView.learnables())
+        learnables.push_back(l);
     for (auto& [control, id] : learnables)
         control->addMouseListener(this, true);
 
@@ -226,6 +228,12 @@ MainPanel::MainPanel(MageAudioProcessor& p)
     openCabRoom.onClick = [this] { showCabRoom(true); };
     addChildComponent(cabRoomView);
     cabRoomView.onClose = [this] { showCabRoom(false); };
+
+    // --- The Orb ---
+    addAndMakeVisible(orbButton);
+    orbButton.onClick = [this] { showOrb(true); };
+    addChildComponent(orbRoomView);
+    orbRoomView.onClose = [this] { showOrb(false); };
 
     // --- Delay: TIME knob swaps for a NOTE knob when tempo sync is on ---
     if (auto* sync = p.state.getParameter("delaySync"))
@@ -466,6 +474,8 @@ void MainPanel::applyTheme()
     bypassIR.setColour(juce::TextButton::textColourOffId, muted);
     openCabRoom.setColour(juce::TextButton::textColourOffId, cyan);
     cabRoomView.applyTheme();
+    orbRoomView.applyTheme();
+    orbButton.repaint();
     presetBox.setColour(juce::ComboBox::backgroundColourId, theme->control);
     presetBox.setColour(juce::ComboBox::outlineColourId, blue.withAlpha(0.75f));
     presetBox.setColour(juce::ComboBox::textColourId, ivory);
@@ -533,8 +543,20 @@ void MainPanel::chooseCabinetIR()
         });
 }
 
+void MainPanel::showOrb(bool show)
+{
+    if (show)
+        cabRoomView.setVisible(false);
+    orbRoomView.setVisible(show);
+    if (show)
+        orbRoomView.toFront(false);
+    updateMidiHighlight();
+}
+
 void MainPanel::showCabRoom(bool show)
 {
+    if (show)
+        orbRoomView.setVisible(false);
     cabRoomView.setVisible(show);
     if (show)
     {
@@ -686,8 +708,11 @@ bool MainPanel::isOnScreen(const juce::Component& c) const
 {
     if (!c.isShowing())
         return false;
-    // While the Cab Room is open only its own controls are in view.
-    return !cabRoomView.isVisible() || cabRoomView.isParentOf(&c);
+    // While an overlay is open only its own controls are in view.
+    for (const juce::Component* overlay : { (const juce::Component*)&cabRoomView, (const juce::Component*)&orbRoomView })
+        if (overlay->isVisible())
+            return overlay->isParentOf(&c);
+    return true;
 }
 
 juce::Rectangle<int> MainPanel::midiBadgeArea(const juce::Component& c) const
@@ -1032,6 +1057,9 @@ void MainPanel::resized()
 
     // The Cab Room covers everything below the header, so presets and meters stay in view.
     cabRoomView.setBounds(0, 79, designWidth, designHeight - 79);
+    orbRoomView.setBounds(0, 79, designWidth, designHeight - 79);
+    // The ORB button sits on the horizon line, left of the wordmark.
+    orbButton.setBounds(i(20, 94, 150, 34));
 }
 
 // ===========================================================================

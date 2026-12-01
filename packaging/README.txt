@@ -1,10 +1,10 @@
 MAGE suite for macOS (Apple Silicon, macOS 12 or newer)
 
 What's in here
-  MAGE.app, MAGE Spell.app, MAGE Attuner.app   standalone apps
-  VST3/                                        the three plugins for most DAWs
-  AAX/                                         the three plugins for Pro Tools
-  Install MAGE.command                         puts everything in the right place
+  MAGE.app, MAGE Spell.app, MAGE Attuner.app, MAGE Orb.app   standalone apps
+  VST3/                                                      the four plugins for most DAWs
+  AAX/                                                       the four plugins for Pro Tools
+  Install MAGE.command                                       puts everything in the right place
 
 Install
   1. Right-click "Install MAGE.command" and choose Open, then click Open again.

@@ -44,6 +44,8 @@ target_sources(MAGE PRIVATE
     src/PluginProcessor.cpp
     src/PluginEditor.cpp
     src/CabRoomView.cpp
+    src/OrbRoomView.cpp
+    src/orb/OrbView.cpp
     src/PresetManager.cpp
     src/MidiLearn.cpp
     src/ui/Widgets.cpp
@@ -164,6 +166,52 @@ target_link_libraries(MAGEAttuner PRIVATE
     juce::juce_recommended_warning_flags
 )
 
+# MAGE Orb: the amp's 7-band graphic EQ as its own plugin, same shared Orb code.
+juce_add_plugin(MAGEOrb
+    COMPANY_NAME "MAGE Audio"
+    PRODUCT_NAME "MAGE Orb"
+    ICON_BIG assets/brand/orb_icon.png
+    BUNDLE_ID "com.mageaudio.orb"
+    PLUGIN_MANUFACTURER_CODE MgAu
+    PLUGIN_CODE Morb
+    FORMATS VST3 AAX Standalone
+    AAX_CATEGORY EQ
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "MAGE Orb needs audio input access so you can play your guitar through it."
+)
+
+juce_generate_juce_header(MAGEOrb)
+
+target_sources(MAGEOrb PRIVATE
+    src/orb/OrbProcessor.cpp
+    src/orb/OrbEditor.cpp
+    src/orb/OrbView.cpp
+    src/PresetManager.cpp
+    src/MidiLearn.cpp
+    src/ui/Widgets.cpp
+)
+
+target_include_directories(MAGEOrb PRIVATE src)
+
+target_compile_definitions(MAGEOrb PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+)
+
+target_link_libraries(MAGEOrb PRIVATE
+    MageAssets
+    juce::juce_audio_utils
+    juce::juce_dsp
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags
+    juce::juce_recommended_warning_flags
+)
+
 # JUCE ad-hoc signs each bundle and only then writes moduleinfo.json into the VST3
 # (and touches the standalone app's resources), so the bundles come out with a broken
 # signature that macOS and some DAWs reject. Re-sign each one as the very last
@@ -171,7 +219,8 @@ target_link_libraries(MAGEAttuner PRIVATE
 if(APPLE)
     foreach(bundle_target IN ITEMS MAGE_VST3 MAGE_AAX MAGE_Standalone
                                     MAGESpell_VST3 MAGESpell_AAX MAGESpell_Standalone
-                                    MAGEAttuner_VST3 MAGEAttuner_AAX MAGEAttuner_Standalone)
+                                    MAGEAttuner_VST3 MAGEAttuner_AAX MAGEAttuner_Standalone
+                                    MAGEOrb_VST3 MAGEOrb_AAX MAGEOrb_Standalone)
         add_custom_command(TARGET ${bundle_target} POST_BUILD
             COMMAND codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:${bundle_target}>"
             COMMAND codesign --verify --deep --strict "$<TARGET_BUNDLE_DIR:${bundle_target}>"

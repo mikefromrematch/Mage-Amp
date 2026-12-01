@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "ui/Widgets.h"
 #include "CabRoomView.h"
+#include "OrbRoomView.h"
 
 // The whole UI is laid out on a fixed 1600x900 design canvas (MainPanel) and
 // scaled uniformly to the window, so knobs stay round and text scales too.
@@ -37,8 +38,9 @@ private:
     void savePresetDialog();
     void chooseCabinetIR();
     void showCabRoom(bool show);
+    void showOrb(bool show);
     void updateCabSummary();
-    bool isOnScreen(const juce::Component&) const;   // visible and not under the Cab Room
+    bool isOnScreen(const juce::Component&) const;   // visible and not under an open overlay
     juce::Rectangle<int> boundsInPanel(const juce::Component&) const;
     void updateDelayTimeVisibility(bool sync);
     void setChannel(bool fae);   // swaps the pedalboard and theme
@@ -143,8 +145,10 @@ private:
     juce::String cabTitle, cabText;   // the cabinet screen on the amp face
     bool cabTextIsIR = false;
 
-    // Declared last: it builds its own controls from the processor's state.
+    // Declared last: they build their own controls from the processor's state.
+    OrbButton orbButton;
     CabRoomView cabRoomView;
+    OrbRoomView orbRoomView;
     bool gateLed = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainPanel)

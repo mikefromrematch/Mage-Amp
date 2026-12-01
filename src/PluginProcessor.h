@@ -3,6 +3,7 @@
 #include "dsp/AmpDSP.h"
 #include "dsp/SpellDSP.h"
 #include "dsp/CabRoom.h"
+#include "orb/OrbDSP.h"
 #include "PresetManager.h"
 #include "MidiLearn.h"
 #include "Pedals.h"
@@ -57,6 +58,9 @@ public:
     void setCabSolo(int slot, bool solo);             // listening aid, not saved
     bool isCabSoloed(int slot) const { return ((cabSolo.load() >> slot) & 1) != 0; }
     std::atomic<int> cabSourceVersion { 0 };          // bumps whenever a slot's file changes
+
+    // The Orb (graphic EQ), before the amp or after the cab. The tap feeds its display.
+    mage::orb::SpectrumTap orbTap;
 
     // Metering, read by the editor's timer.
     std::atomic<float> inputPeak { 0.0f }, outputPeak { 0.0f };
@@ -119,6 +123,7 @@ private:
     std::array<int, mage::numPedals> placement {};  // 0 = off the board, 1 = before the amp, 2 = after
     std::array<bool, mage::numPedals> pedalWasOn {};
     juce::SmoothedValue<float> compOnS;
+    mage::orb::Equaliser orbPre, orbPost;            // only one is heard at a time (orbPlace)
     mage::cab::CabRoom cabRoom;
     std::atomic<int> cabSolo { 0 };                  // bit per slot
     juce::AudioBuffer<float> cabOut;                 // the Cab Room's stereo output

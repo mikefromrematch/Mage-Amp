@@ -278,6 +278,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout MageAudioProcessor::createLa
     ranged("lowCut", "Low Cut", 20.0f, 500.0f, 90.0f, 70.0f, hzText, "Hz");
     ranged("highCut", "High Cut", 3000.0f, 20000.0f, 8000.0f, 12000.0f, hzText, "Hz");
 
+    // The Orb: 7-band graphic EQ, off by default, in front of the amp unless set to Post.
+    mage::orb::addParameters(layout, true, false);
+
     // Cab Room: three cabinet slots. Only A is on by default; B and C start at other mic
     // spots so switching one on gives a different colour straight away.
     const auto panText = [](float v, int)
@@ -370,6 +373,9 @@ void MageAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock
     for (auto* b : { &lowCut1, &lowCut2, &highCut1, &highCut2, &lowCutR1, &lowCutR2, &highCutR1, &highCutR2 })
         b->prepare(sampleRate);
 
+    orbPre.prepare(sampleRate, 1);
+    orbPost.prepare(sampleRate, 2);
+    orbTap.setSampleRate(sampleRate);
     cabRoom.prepare(sampleRate, maxBlock);
     cabOut.setSize(2, maxBlock, false, true, true);
     {
@@ -612,6 +618,18 @@ void MageAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     for (int k = 0; k < count[0]; ++k)
         runPedal(order[0][k], m, nullptr, n);
 
+    // ---- The Orb, Pre: right in front of the amp, like an EQ pedal ----
+    const auto orbSettings = mage::orb::readSettings(state);
+    const bool orbIsPost = state.getRawParameterValue(mage::orb::placeID())->load() > 0.5f;
+    orbPre.set(orbSettings, !orbIsPost);
+    orbPost.set(orbSettings, orbIsPost);
+    {
+        float* orbChans[] = { m };
+        orbPre.process(orbChans, 1, n);
+    }
+    if (!orbIsPost)
+        orbTap.push(m, nullptr, n);
+
     // ---- Oversampled amp: preamp -> tone stack -> power amp ----
     const float gainKnob = P.gain->load();
     // Up to 5 the gain knob feels as it always has; above that the extra gain comes in
@@ -697,6 +715,14 @@ void MageAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         cabL[i] = highCut2.process(highCut1.process(lowCut2.process(lowCut1.process(cabL[i]))));
         cabR[i] = highCutR2.process(highCutR1.process(lowCutR2.process(lowCutR1.process(cabR[i]))));
     }
+
+    // ---- The Orb, Post: after the cab, like a mixing EQ (stereo) ----
+    {
+        float* orbChans[] = { cabL, cabR };
+        orbPost.process(orbChans, 2, n);
+    }
+    if (orbIsPost)
+        orbTap.push(cabL, cabR, n);
 
     // ---- Out to the bus (a mono output gets both sides) ----
     const int outCh = juce::jmin(2, numOut, buffer.getNumChannels());
