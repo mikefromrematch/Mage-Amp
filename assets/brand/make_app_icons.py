@@ -98,52 +98,10 @@ icon(root / 'assets' / 'brand' / 'mage_wordmark_original.png', False,
 # MAGE Spell: the Spell sigil, in violet -> pink with a violet glow.
 icon(root / 'assets' / 'brand' / 'spell_sigil_light.png', True,
      ['#59ddff', '#b06bff', '#ff70d5'], True, 600, 560, 10, glow=(176, 107, 255)).save(out / 'spell_icon.png')
-# MAGE Orb: the Orb itself, a glowing sphere with latitude lines (lows to highs).
-def orb_icon():
-    base = tile()
-    cx, cy, r = S // 2, (TILE[1] + TILE[3]) // 2, 270
-    halo = Image.new('RGBA', (S, S), (0, 0, 0, 0))
-    ImageDraw.Draw(halo).ellipse((cx - r - 40, cy - r - 40, cx + r + 40, cy + r + 40), fill=(176, 107, 255, 150))
-    base = Image.alpha_composite(base, halo.filter(ImageFilter.GaussianBlur(50)))
-
-    body = Image.new('RGB', (S, S))
-    stops = [hex2rgb(c) for c in ('#59ddff', '#ff70d5', '#b06bff')]
-    px = body.load()
-    for y in range(cy - r, cy + r + 1):
-        t = (y - (cy - r)) / (2 * r)
-        c = lerp(stops[0], stops[1], t / 0.55) if t < 0.55 else lerp(stops[1], stops[2], (t - 0.55) / 0.45)
-        for x in range(cx - r, cx + r + 1):
-            d = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 / r
-            shade = 1.0 - 0.55 * max(0.0, d - 0.35) / 0.65
-            px[x, y] = tuple(int(v * shade) for v in c)
-    mask = Image.new('L', (S, S), 0)
-    ImageDraw.Draw(mask).ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
-    sphere = Image.new('RGBA', (S, S), (0, 0, 0, 0))
-    sphere.paste(body, (0, 0), mask)
-
-    lines = Image.new('RGBA', (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(lines)
-    for k in range(1, 7):
-        import math
-        a = math.pi * k / 7
-        y = cy - r * math.cos(a)
-        hw = r * math.sin(a)
-        d.ellipse((cx - hw, y - hw * 0.14, cx + hw, y + hw * 0.14), outline=(237, 244, 255, 70), width=3)
-    for w in (0.35, 0.7):
-        d.ellipse((cx - r * w, cy - r, cx + r * w, cy + r), outline=(237, 244, 255, 45), width=3)
-    lines.putalpha(ImageChops.multiply(lines.getchannel('A'), mask))
-    sphere = Image.alpha_composite(sphere, lines)
-
-    shine = Image.new('RGBA', (S, S), (0, 0, 0, 0))
-    ImageDraw.Draw(shine).ellipse((cx - 150, cy - 190, cx - 10, cy - 100), fill=(255, 255, 255, 120))
-    shine = shine.filter(ImageFilter.GaussianBlur(22))
-    shine.putalpha(ImageChops.multiply(shine.getchannel('A'), mask))
-    sphere = Image.alpha_composite(sphere, shine)
-
-    out_img = Image.alpha_composite(base, sphere)
-    ImageDraw.Draw(out_img).ellipse((cx - r, cy - r, cx + r, cy + r), outline=(237, 244, 255, 150), width=4)
-    return out_img
-
-
-orb_icon().save(out / 'orb_icon.png')
+# MAGE Orb and MAGE Attuner: brush-ink symbols in the mark's style, painted by
+# brush_symbols.py (run that first if you change them).
+icon(root / 'assets' / 'brand' / 'orb_brush_light.png', True,
+     ['#59ddff', '#b06bff', '#ff70d5'], True, 640, 560, 10, glow=(176, 107, 255)).save(out / 'orb_icon.png')
+icon(root / 'assets' / 'brand' / 'attuner_brush_light.png', True,
+     ['#59ddff', '#458bff', '#b06bff'], True, 600, 620, 10).save(out / 'attuner_icon.png')
 print('ok')
