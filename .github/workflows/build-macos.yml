@@ -28,23 +28,17 @@ jobs:
       - name: Configure JUCE project
         run: /opt/homebrew/bin/cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build standalone app
-        run: /opt/homebrew/bin/cmake --build build --config Release --target MAGE_Standalone --parallel 2
+      - name: Build apps, VST3 and AAX plugins
+        run: >-
+          /opt/homebrew/bin/cmake --build build --config Release --parallel 2 --target
+          MAGE_Standalone MAGESpell_Standalone MAGEAttuner_Standalone MAGEOrb_Standalone
+          MAGE_VST3 MAGESpell_VST3 MAGEAttuner_VST3 MAGEOrb_VST3
+          MAGE_AAX MAGESpell_AAX MAGEAttuner_AAX MAGEOrb_AAX
+          sign_bundles
 
-      - name: Package standalone app
+      - name: Package apps, plugins and installer
         shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          APP="$(find build -type d -name 'MAGE.app' -print -quit)"
-          if [[ -z "$APP" ]]; then
-            echo "MAGE.app was not produced. Build output:"
-            find build -maxdepth 7 -print
-            exit 1
-          fi
-          ditto "$APP" dist/MAGE.app
-          cd dist
-          ditto -c -k --sequesterRsrc --keepParent MAGE.app MAGE-macOS.zip
+        run: packaging/package.sh build
 
       - name: Upload test app
         uses: actions/upload-artifact@v4

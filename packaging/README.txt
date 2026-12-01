@@ -1,0 +1,29 @@
+MAGE suite for macOS (Apple Silicon, macOS 12 or newer)
+
+What's in here
+  MAGE.app, MAGE Spell.app, MAGE Attuner.app, MAGE Orb.app   standalone apps
+  VST3/                                                      the four plugins for most DAWs
+  AAX/                                                       the four plugins for Pro Tools
+  Install MAGE.command                                       puts everything in the right place
+
+Install
+  1. Right-click "Install MAGE.command" and choose Open, then click Open again.
+     (A plain double-click is blocked the first time, because the build isn't signed
+     with a paid Apple developer ID.)
+  2. It copies the apps to Applications, the VST3s to ~/Library/Audio/Plug-Ins/VST3 and,
+     if Pro Tools is installed, the AAX plugins to
+     /Library/Application Support/Avid/Audio/Plug-Ins. That last folder is shared by all
+     users, so it asks for your Mac password.
+  3. Rescan plug-ins in your DAW, or restart it.
+
+  If macOS won't run the script at all, open Terminal and run:
+    bash ~/Downloads/MAGE/"Install MAGE.command"
+  (change the path if you unzipped it somewhere else).
+
+Pro Tools
+  Regular Pro Tools only loads AAX plugins signed through Avid's partner PACE. Until that
+  signing is set up, these AAX plugins load only in the Pro Tools Developer build
+  (free from Avid's developer site).
+
+Updating
+  Download the new zip and run the installer again. It replaces the old copies.
