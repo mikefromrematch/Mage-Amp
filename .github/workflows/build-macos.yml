@@ -34,6 +34,7 @@ jobs:
           MAGE_Standalone MAGESpell_Standalone MAGEAttuner_Standalone MAGEOrb_Standalone
           MAGE_VST3 MAGESpell_VST3 MAGEAttuner_VST3 MAGEOrb_VST3
           MAGE_AAX MAGESpell_AAX MAGEAttuner_AAX MAGEOrb_AAX
+          sign_bundles
 
       - name: Package apps, plugins and installer
         shell: bash

@@ -220,13 +220,29 @@ target_link_libraries(MAGEOrb PRIVATE
 # signature that macOS and some DAWs reject. Re-sign each one as the very last
 # post-build step; these run after JUCE's own steps because they are added later.
 if(APPLE)
-    foreach(bundle_target IN ITEMS MAGE_VST3 MAGE_AAX MAGE_Standalone
-                                    MAGESpell_VST3 MAGESpell_AAX MAGESpell_Standalone
-                                    MAGEAttuner_VST3 MAGEAttuner_AAX MAGEAttuner_Standalone
-                                    MAGEOrb_VST3 MAGEOrb_AAX MAGEOrb_Standalone)
+    set(MAGE_BUNDLES MAGE_VST3 MAGE_AAX MAGE_Standalone
+                     MAGESpell_VST3 MAGESpell_AAX MAGESpell_Standalone
+                     MAGEAttuner_VST3 MAGEAttuner_AAX MAGEAttuner_Standalone
+                     MAGEOrb_VST3 MAGEOrb_AAX MAGEOrb_Standalone)
+    foreach(bundle_target IN LISTS MAGE_BUNDLES)
         add_custom_command(TARGET ${bundle_target} POST_BUILD
             COMMAND codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:${bundle_target}>"
             COMMAND codesign --verify --deep --strict "$<TARGET_BUNDLE_DIR:${bundle_target}>"
             VERBATIM)
     endforeach()
+
+    # POST_BUILD only runs when a bundle's code is relinked. Changing just a resource
+    # (an app icon, say) copies it into the bundle without relinking, which breaks the
+    # signature with nothing to fix it. This target runs on every build (it's part of
+    # the default build; name it with --target when building single targets) and
+    # re-signs any bundle whose signature no longer verifies.
+    set(bundle_dirs)
+    foreach(bundle_target IN LISTS MAGE_BUNDLES)
+        list(APPEND bundle_dirs "$<TARGET_BUNDLE_DIR:${bundle_target}>")
+    endforeach()
+    add_custom_target(sign_bundles ALL
+        COMMAND sh "${CMAKE_SOURCE_DIR}/cmake/resign-if-needed.sh" ${bundle_dirs}
+        COMMENT "Checking bundle signatures"
+        VERBATIM)
+    add_dependencies(sign_bundles ${MAGE_BUNDLES})
 endif()

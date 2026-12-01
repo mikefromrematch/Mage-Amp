@@ -26,6 +26,9 @@ Install CMake and Xcode Command Line Tools, then:
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
+The last build step (`sign_bundles`) re-signs any app or plugin whose signature no longer
+verifies, for example after changing only an icon. If you build single targets with `--target`,
+add `sign_bundles` to the list.
 
 ## Automated macOS build
 GitHub Actions builds the standalone app on pushes to `main` and on manual workflow runs (Actions → *Build MAGE macOS App* → *Run workflow*, any branch). The zipped app is published as a workflow artifact.
