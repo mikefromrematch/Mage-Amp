@@ -132,19 +132,21 @@ juce::String PresetManager::snapshot() const
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(param))
             if (!excluded.contains(ranged->paramID))
                 s << ranged->paramID << '=' << juce::String(ranged->getValue(), 4) << ';';
+    if (extra.snapshot)
+        s << extra.snapshot();
     return s;
 }
 
 bool PresetManager::isModified() const { return snapshot() != loadedSnapshot; }
 
-void PresetManager::applyValues(const std::function<float(juce::RangedAudioParameter&)>& valueFor)
+void PresetManager::applyValues(const std::function<float(juce::RangedAudioParameter&)>& valueFor, bool includeExtra)
 {
     undoManager.beginNewTransaction("Load preset");
     for (auto* param : state.processor.getParameters())
     {
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(param))
         {
-            if (excluded.contains(ranged->paramID))
+            if (excluded.contains(ranged->paramID) || (!includeExtra && isExtra(ranged->paramID)))
                 continue;
             const float normalised = ranged->convertTo0to1(valueFor(*ranged));
             ranged->beginChangeGesture();
@@ -170,7 +172,7 @@ void PresetManager::loadPreset(int index)
                 if (id == param.paramID)
                     return value;
             return param.convertFrom0to1(param.getDefaultValue());
-        });
+        }, false);
     }
     else
     {
@@ -178,12 +180,15 @@ void PresetManager::loadPreset(int index)
         const auto xml = juce::XmlDocument::parse(file);
         if (xml == nullptr || !xml->hasTagName("MAGEPreset"))
             return;
+        auto* extraXml = extra.tag.isNotEmpty() ? xml->getChildByName(extra.tag) : nullptr;
         applyValues([&xml](juce::RangedAudioParameter& param)
         {
             if (auto* e = xml->getChildByAttribute("id", param.paramID))
                 return static_cast<float>(e->getDoubleAttribute("value"));
             return param.convertFrom0to1(param.getDefaultValue());
-        });
+        }, extraXml != nullptr);
+        if (extraXml != nullptr && extra.load)
+            extra.load(*extraXml);
     }
 
     setCurrentName(names[index]);
@@ -218,6 +223,13 @@ bool PresetManager::saveUserPreset(const juce::String& rawName)
             e->setAttribute("value", ranged->convertFrom0to1(ranged->getValue()));
         }
     }
+
+    if (extra.save && extra.tag.isNotEmpty())
+        if (auto e = extra.save())
+        {
+            e->setTagName(extra.tag);
+            xml.addChildElement(e.release());
+        }
 
     const auto folder = getFolder();
     if (!folder.createDirectory())

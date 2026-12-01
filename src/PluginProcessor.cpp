@@ -46,6 +46,17 @@ struct MageAudioProcessor::Params
                 slot[ch][n] = get(mage::slotParamID(ch, n).toRawUTF8());
             ampPos[ch] = get(mage::ampPosParamID(ch).toRawUTF8());
         }
+        for (int c = 0; c < mage::cab::numSlots; ++c)
+        {
+            auto& k = cab[c];
+            k.on = get(mage::cab::paramID(c, "On").toRawUTF8());
+            k.level = get(mage::cab::paramID(c, "Level").toRawUTF8());
+            k.pan = get(mage::cab::paramID(c, "Pan").toRawUTF8());
+            k.delay = get(mage::cab::paramID(c, "Delay").toRawUTF8());
+            k.invert = get(mage::cab::paramID(c, "Invert").toRawUTF8());
+            k.micX = get(mage::cab::paramID(c, "MicX").toRawUTF8());
+            k.micDist = get(mage::cab::paramID(c, "MicDist").toRawUTF8());
+        }
         enabled = { octaveEnabled, driveEnabled, shimmerEnabled, phaserEnabled, chorusEnabled,
                     delayEnabled, reverbEnabled, spellEnabled };
     }
@@ -67,6 +78,8 @@ struct MageAudioProcessor::Params
     std::atomic<float>* slot[2][mage::numSlots] {};
     std::atomic<float>* ampPos[2] {};
     std::array<std::atomic<float>*, mage::numPedals> enabled {};   // indexed by mage::Pedal
+    struct CabSlot { std::atomic<float>* on, *level, *pan, *delay, *invert, *micX, *micDist; };
+    CabSlot cab[mage::cab::numSlots] {};
 };
 
 const juce::StringArray& MageAudioProcessor::delayDivisionNames()
@@ -96,6 +109,12 @@ MageAudioProcessor::MageAudioProcessor()
 {
     p = std::make_unique<Params>(state);
     presets.excludeFromPresets("transpose");
+    // The Cab Room is part of your rig: factory presets leave it alone, user presets
+    // save it (IR files included), and older user presets without it don't touch it.
+    presets.setExtraState({ mage::cab::paramPrefix(), "CabRoom",
+        [this] { return cabSourcesToTree().createXml(); },
+        [this](const juce::XmlElement& xml) { cabSourcesFromTree(juce::ValueTree::fromXml(xml)); },
+        [this] { return cabSourcesSnapshot(); } });
     midiLearn.loadDefault();
 }
 
@@ -258,6 +277,38 @@ juce::AudioProcessorValueTreeState::ParameterLayout MageAudioProcessor::createLa
     // Cabinet and output
     ranged("lowCut", "Low Cut", 20.0f, 500.0f, 90.0f, 70.0f, hzText, "Hz");
     ranged("highCut", "High Cut", 3000.0f, 20000.0f, 8000.0f, 12000.0f, hzText, "Hz");
+
+    // Cab Room: three cabinet slots. Only A is on by default; B and C start at other mic
+    // spots so switching one on gives a different colour straight away.
+    const auto panText = [](float v, int)
+    {
+        const int pct = juce::roundToInt(std::abs(v) * 100.0f);
+        return pct == 0 ? juce::String("C") : (v < 0.0f ? "L" : "R") + juce::String(pct);
+    };
+    const auto levelText = [](float v, int) { return (v > 0.05f ? "+" : "") + juce::String(v, 1) + " dB"; };
+    const auto fineMsText = [](float v, int) { return juce::String(v, 2) + " ms"; };
+    const auto placeText = [](float v, int) { return mage::cab::micPlaceName(v); };
+    const auto distText = [](float v, int) { return juce::String(mage::cab::micInches(v), 1) + " in"; };
+    const float micXDefault[] = { mage::cab::refMicX, 0.8f, mage::cab::refMicX };
+    const float micDistDefault[] = { mage::cab::refMicDist, mage::cab::refMicDist, 0.6f };
+    for (int c = 0; c < mage::cab::numSlots; ++c)
+    {
+        const auto id = [c](const char* n) { return juce::ParameterID { mage::cab::paramID(c, n), 1 }; };
+        const auto name = "Cab " + juce::String::charToString((juce::juce_wchar)('A' + c)) + " ";
+        layout.add(std::make_unique<Bool>(id("On"), name + "On", c == 0));
+        layout.add(std::make_unique<Float>(id("Level"), name + "Level", juce::NormalisableRange<float>(-24.0f, 6.0f, 0.1f),
+            0.0f, Attr().withStringFromValueFunction(levelText).withLabel("dB")));
+        layout.add(std::make_unique<Float>(id("Pan"), name + "Pan", juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f),
+            0.0f, Attr().withStringFromValueFunction(panText)));
+        layout.add(std::make_unique<Float>(id("Delay"), name + "Delay",
+            juce::NormalisableRange<float>(0.0f, mage::cab::maxUserDelayMs, 0.01f), 0.0f,
+            Attr().withStringFromValueFunction(fineMsText).withLabel("ms")));
+        layout.add(std::make_unique<Bool>(id("Invert"), name + "Polarity Invert", false));
+        layout.add(std::make_unique<Float>(id("MicX"), name + "Mic Position", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f),
+            micXDefault[c], Attr().withStringFromValueFunction(placeText)));
+        layout.add(std::make_unique<Float>(id("MicDist"), name + "Mic Distance", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f),
+            micDistDefault[c], Attr().withStringFromValueFunction(distText)));
+    }
     knob("output", "Output", 7.0f);
     return layout;
 }
@@ -315,17 +366,21 @@ void MageAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock
     pedalWasOn.fill(false);
     compOnS.reset(sampleRate, 0.03);
     compOnS.setCurrentAndTargetValue(p->compEnabled->load() > 0.5f ? 1.0f : 0.0f);
-    cabSim.prepare(sampleRate);
-    for (auto* b : { &lowCut1, &lowCut2, &highCut1, &highCut2 })
+    for (auto* b : { &lowCut1, &lowCut2, &highCut1, &highCut2, &lowCutR1, &lowCutR2, &highCutR1, &highCutR2 })
         b->prepare(sampleRate);
 
-    const juce::dsp::ProcessSpec monoSpec { sampleRate, static_cast<juce::uint32>(maxBlock), 1 };
-    cabinetIR.prepare(monoSpec);
-    if (cabinetIRPath.isNotEmpty())
+    cabRoom.prepare(sampleRate, maxBlock);
+    cabOut.setSize(2, maxBlock, false, true, true);
     {
-        const juce::File irFile(cabinetIRPath);
-        if (irFile.existsAsFile())
-            loadCabinetIR(irFile);
+        const juce::ScopedLock lock(cabLock);
+        for (int c = 0; c < mage::cab::numSlots; ++c)
+        {
+            const auto& src = cabSources[(size_t)c];
+            if (src.ir.getNumSamples() > 0)
+                cabRoom.loadIR(c, juce::AudioBuffer<float>(src.ir), src.irRate);
+            else
+                cabRoom.useBuiltIn(c);
+        }
     }
 
     const juce::dsp::ProcessSpec stereoSpec { sampleRate, static_cast<juce::uint32>(maxBlock), 2 };
@@ -397,11 +452,15 @@ void MageAudioProcessor::updateFilters(bool force)
     {
         lowCut1.setHighPass(lastLowCut, 0.54f);
         lowCut2.setHighPass(lastLowCut, 1.31f);   // 4th-order Butterworth pair
+        lowCutR1.setHighPass(lastLowCut, 0.54f);
+        lowCutR2.setHighPass(lastLowCut, 1.31f);
     }
     if (changed(lastHighCut, p->highCut->load()))
     {
         highCut1.setLowPass(lastHighCut, 0.54f);
         highCut2.setLowPass(lastHighCut, 1.31f);
+        highCutR1.setLowPass(lastHighCut, 0.54f);
+        highCutR2.setLowPass(lastHighCut, 1.31f);
     }
     if (changed(lastDriveTone, p->driveTone->load())) drive.setTone(lastDriveTone);
     if (changed(lastOctTone, p->octaveTone->load()))  octave.setTone(lastOctTone);
@@ -597,29 +656,46 @@ void MageAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     if (gateOn && gatePost)
         juce::FloatVectorOperations::multiply(m, gg, n);
 
-    // ---- Cabinet ----
-    if (cabinetIRLoaded.load())
+    // ---- Cabinet: the Cab Room turns the mono amp into a stereo pair ----
     {
-        juce::dsp::ProcessContextReplacing<float> ctx(monoBlock);
-        cabinetIR.process(ctx);
+        std::array<mage::cab::CabRoom::SlotParams, mage::cab::numSlots> cabParams;
+        for (int c = 0; c < mage::cab::numSlots; ++c)
+        {
+            const auto& k = P.cab[c];
+            auto& cp = cabParams[(size_t)c];
+            cp.on = k.on->load() > 0.5f;
+            cp.invert = k.invert->load() > 0.5f;
+            cp.levelDb = k.level->load();
+            cp.pan = k.pan->load();
+            cp.delayMs = k.delay->load();
+            cp.micX = k.micX->load();
+            cp.micDist = k.micDist->load();
+        }
+        cabRoom.setSlots(cabParams, cabSolo.load());
     }
-    else
-    {
-        for (int i = 0; i < n; ++i)
-            m[i] = cabSim.process(m[i]);
-    }
+    auto* cabL = cabOut.getWritePointer(0);
+    auto* cabR = cabOut.getWritePointer(1);
+    cabRoom.process(m, cabL, cabR, n);
     for (int i = 0; i < n; ++i)
-        m[i] = highCut2.process(highCut1.process(lowCut2.process(lowCut1.process(m[i]))));
-
-    // ---- Fan out to stereo ----
-    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
     {
-        if (ch < numOut)
-            buffer.copyFrom(ch, 0, mono, 0, 0, n);
-        else
-            buffer.clear(ch, 0, n);
+        cabL[i] = highCut2.process(highCut1.process(lowCut2.process(lowCut1.process(cabL[i]))));
+        cabR[i] = highCutR2.process(highCutR1.process(lowCutR2.process(lowCutR1.process(cabR[i]))));
     }
+
+    // ---- Out to the bus (a mono output gets both sides) ----
     const int outCh = juce::jmin(2, numOut, buffer.getNumChannels());
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        buffer.clear(ch, 0, n);
+    if (outCh == 1)
+    {
+        buffer.addFrom(0, 0, cabOut, 0, 0, n, 0.5f);
+        buffer.addFrom(0, 0, cabOut, 1, 0, n, 0.5f);
+    }
+    else if (outCh == 2)
+    {
+        buffer.copyFrom(0, 0, cabOut, 0, 0, n);
+        buffer.copyFrom(1, 0, cabOut, 1, 0, n);
+    }
 
     // ---- Pedals after the amp (stereo) ----
     if (outCh > 0)
@@ -931,9 +1007,11 @@ void MageAudioProcessor::processSpellPedal(float* L, float* R, int n)
 void MageAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
     auto tree = state.copyState();
-    tree.setProperty("cabinetIRPath", cabinetIRPath, nullptr);
+    tree.removeProperty("cabinetIRPath", nullptr);   // pre-Cab Room sessions
     tree.removeChild(tree.getChildWithName(mage::MidiLearn::treeType), nullptr);
     tree.appendChild(midiLearn.toValueTree(), nullptr);
+    tree.removeChild(tree.getChildWithName("CabRoom"), nullptr);
+    tree.appendChild(cabSourcesToTree(), nullptr);
     juce::MemoryOutputStream stream(destination, false);
     tree.writeToStream(stream);
 }
@@ -951,54 +1029,281 @@ void MageAudioProcessor::setStateInformation(const void* data, int size)
         midiLearn.fromValueTree(map);
         tree.removeChild(map, nullptr);
     }
-    state.replaceState(tree);
-    undoManager.clearUndoHistory();
-    cabinetIRPath = tree.getProperty("cabinetIRPath").toString();
-    if (cabinetIRPath.isNotEmpty())
-    {
-        const juce::File irFile(cabinetIRPath);
-        if (irFile.existsAsFile())
-            loadCabinetIR(irFile);
-        else
-            cabinetIRLoaded.store(false);
-    }
+
+    // Cab slot files. Sessions from before the Cab Room had one IR, which becomes slot A.
+    auto cabTree = tree.getChildWithName("CabRoom");
+    if (cabTree.isValid())
+        tree.removeChild(cabTree, nullptr);
     else
     {
-        cabinetIRLoaded.store(false);
+        cabTree = juce::ValueTree("CabRoom");
+        juce::ValueTree slotA("Slot");
+        slotA.setProperty("index", 0, nullptr);
+        slotA.setProperty("path", tree.getProperty("cabinetIRPath").toString(), nullptr);
+        cabTree.appendChild(slotA, nullptr);
     }
+    tree.removeProperty("cabinetIRPath", nullptr);
+
+    state.replaceState(tree);
+    undoManager.clearUndoHistory();
+    cabSourcesFromTree(cabTree);
 }
 
-bool MageAudioProcessor::loadCabinetIR(const juce::File& file)
+// ---------------------------------------------------------------------------
+// Cab Room slots
+static bool isIRFile(const juce::File& f)
 {
-    if (!file.existsAsFile())
-        return false;
+    const auto ext = f.getFileExtension().toLowerCase();
+    return ext == ".wav" || ext == ".aif" || ext == ".aiff";
+}
 
-    const auto extension = file.getFileExtension().toLowerCase();
-    if (extension != ".wav" && extension != ".aif" && extension != ".aiff")
+bool MageAudioProcessor::loadCabIR(int slot, const juce::File& file)
+{
+    if (!juce::isPositiveAndBelow(slot, mage::cab::numSlots) || !file.existsAsFile() || !isIRFile(file))
         return false;
 
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
-    if (reader == nullptr || reader->numChannels < 1 || reader->lengthInSamples < 8)
+    if (reader == nullptr || reader->numChannels < 1 || reader->lengthInSamples < 8 || reader->sampleRate <= 0.0)
         return false;
 
-    // The cabinet runs on the mono amp signal, so only the first IR channel is used.
-    // Convolution loads on a background thread and swaps in safely.
-    cabinetIR.loadImpulseResponse(file, juce::dsp::Convolution::Stereo::no, juce::dsp::Convolution::Trim::yes, 0,
-                                  juce::dsp::Convolution::Normalise::yes);
-    cabinetIRPath = file.getFullPathName();
-    cabinetIRName = file.getFileNameWithoutExtension();
-    cabinetIRLoaded.store(true);
+    // Only the first channel is used (the amp is mono until the Cab Room). Anything past
+    // two seconds is room tail, not cabinet.
+    const int length = (int)juce::jmin<juce::int64>(reader->lengthInSamples, (juce::int64)(reader->sampleRate * 2.0));
+    juce::AudioBuffer<float> raw(1, length);
+    reader->read(&raw, 0, length, 0, true, false);
+    const float peak = raw.getMagnitude(0, 0, length);
+    if (peak <= 0.0f)
+        return false;
+
+    // Keep the file's own timing: IR packs often offset distant mics on purpose, and
+    // blending (and auto-align) depends on it. Only a long silent lead-in (over 10 ms,
+    // below -80 dB of the peak) is cut back, since it would just add latency.
+    const auto* r = raw.getReadPointer(0);
+    int silent = 0;
+    while (silent < length - 8 && std::abs(r[silent]) < peak * 1.0e-4f)
+        ++silent;
+    const int keep = (int)(reader->sampleRate * 0.010);
+    const int start = juce::jmax(0, silent - keep);
+    juce::AudioBuffer<float> ir(1, length - start);
+    ir.copyFrom(0, 0, raw, 0, start, length - start);
+
+    // 48 kHz copy of the first ~85 ms for auto-align.
+    constexpr double analysisRate = 48000.0;
+    const double speed = reader->sampleRate / analysisRate;
+    const int analysisLength = juce::jmin(4096, (int)((length - start) / speed) - 4);
+    std::vector<float> analysis((size_t)juce::jmax(0, analysisLength), 0.0f);
+    if (analysisLength > 0)
+    {
+        juce::LagrangeInterpolator interp;
+        interp.process(speed, ir.getReadPointer(0), analysis.data(), analysisLength);
+    }
+
+    {
+        const juce::ScopedLock lock(cabLock);
+        auto& src = cabSources[(size_t)slot];
+        src.path = file.getFullPathName();
+        src.name = file.getFileNameWithoutExtension();
+        src.missing = false;
+        src.ir.makeCopyOf(ir);
+        src.irRate = reader->sampleRate;
+        src.analysis = std::move(analysis);
+    }
+    cabRoom.loadIR(slot, std::move(ir), reader->sampleRate);
+    ++cabSourceVersion;
     return true;
 }
 
-void MageAudioProcessor::bypassCabinetIR()
+void MageAudioProcessor::clearCabSource(int slot)
 {
-    // Only flip the flag: the audio thread falls back to the built-in cab voicing.
-    cabinetIRLoaded.store(false);
-    cabinetIRPath.clear();
-    cabinetIRName.clear();
+    const juce::ScopedLock lock(cabLock);
+    auto& src = cabSources[(size_t)slot];
+    src.path.clear();
+    src.name.clear();
+    src.missing = false;
+    src.ir.setSize(0, 0);
+    src.irRate = 0.0;
+    src.analysis.clear();
+}
+
+void MageAudioProcessor::useBuiltInCab(int slot)
+{
+    if (!juce::isPositiveAndBelow(slot, mage::cab::numSlots))
+        return;
+    // Only flip the flag on the audio side: the slot falls back to the built-in voicing.
+    cabRoom.useBuiltIn(slot);
+    clearCabSource(slot);
+    ++cabSourceVersion;
+}
+
+bool MageAudioProcessor::stepCabIR(int slot, int delta)
+{
+    const auto current = getCabIRFile(slot);
+    const auto folder = current.getParentDirectory();
+    if (current == juce::File() || !folder.isDirectory())
+        return false;
+    juce::Array<juce::File> files;
+    for (const auto& f : folder.findChildFiles(juce::File::findFiles, false))
+        if (isIRFile(f) && !f.getFileName().startsWith("."))
+            files.add(f);
+    if (files.isEmpty())
+        return false;
+    std::sort(files.begin(), files.end(), [](const juce::File& a, const juce::File& b)
+              { return a.getFileName().compareNatural(b.getFileName()) < 0; });
+    int index = files.indexOf(current);
+    index = index < 0 ? (delta > 0 ? 0 : files.size() - 1) : (index + delta + files.size()) % files.size();
+    return loadCabIR(slot, files[index]);
+}
+
+bool MageAudioProcessor::cabUsesIR(int slot) const
+{
+    const juce::ScopedLock lock(cabLock);
+    return cabSources[(size_t)slot].ir.getNumSamples() > 0;
+}
+
+bool MageAudioProcessor::isCabIRMissing(int slot) const
+{
+    const juce::ScopedLock lock(cabLock);
+    return cabSources[(size_t)slot].missing;
+}
+
+juce::String MageAudioProcessor::getCabIRName(int slot) const
+{
+    const juce::ScopedLock lock(cabLock);
+    return cabSources[(size_t)slot].name;
+}
+
+juce::File MageAudioProcessor::getCabIRFile(int slot) const
+{
+    const juce::ScopedLock lock(cabLock);
+    const auto& path = cabSources[(size_t)slot].path;
+    return juce::File::isAbsolutePath(path) ? juce::File(path) : juce::File();
+}
+
+void MageAudioProcessor::setCabSolo(int slot, bool solo)
+{
+    const int bit = 1 << slot;
+    int mask = cabSolo.load();
+    cabSolo.store(solo ? (mask | bit) : (mask & ~bit));
+}
+
+juce::ValueTree MageAudioProcessor::cabSourcesToTree() const
+{
+    const juce::ScopedLock lock(cabLock);
+    juce::ValueTree tree("CabRoom");
+    for (int c = 0; c < mage::cab::numSlots; ++c)
+    {
+        juce::ValueTree slot("Slot");
+        slot.setProperty("index", c, nullptr);
+        slot.setProperty("path", cabSources[(size_t)c].path, nullptr);
+        tree.appendChild(slot, nullptr);
+    }
+    return tree;
+}
+
+void MageAudioProcessor::cabSourcesFromTree(const juce::ValueTree& tree)
+{
+    for (int c = 0; c < mage::cab::numSlots; ++c)
+    {
+        juce::String path;
+        for (const auto& slot : tree)
+            if ((int)slot.getProperty("index", -1) == c)
+                path = slot.getProperty("path").toString();
+
+        if (path.isEmpty() || !juce::File::isAbsolutePath(path))
+        {
+            useBuiltInCab(c);
+            continue;
+        }
+        const juce::File file(path);
+        if (file == getCabIRFile(c) && cabUsesIR(c))
+            continue;   // already loaded
+        if (!loadCabIR(c, file))
+        {
+            // Keep the path so the session still points at it (e.g. a drive that isn't
+            // plugged in); the slot plays the built-in cab meanwhile.
+            cabRoom.useBuiltIn(c);
+            const juce::ScopedLock lock(cabLock);
+            auto& src = cabSources[(size_t)c];
+            src.path = path;
+            src.name = file.getFileNameWithoutExtension();
+            src.missing = true;
+            src.ir.setSize(0, 0);
+            src.analysis.clear();
+            ++cabSourceVersion;
+        }
+    }
+}
+
+juce::String MageAudioProcessor::cabSourcesSnapshot() const
+{
+    const juce::ScopedLock lock(cabLock);
+    juce::String s;
+    for (const auto& src : cabSources)
+        s << src.path << '|';
+    return s;
+}
+
+bool MageAudioProcessor::autoAlignCab()
+{
+    constexpr double rate = 48000.0;
+    constexpr int length = 4096;
+    const int maxLag = juce::roundToInt(mage::cab::maxUserDelayMs * 0.001 * rate);
+    const int solo = cabSolo.load();
+
+    std::vector<int> slots;
+    std::vector<std::vector<float>> responses;
+    for (int c = 0; c < mage::cab::numSlots; ++c)
+    {
+        const auto& k = p->cab[c];
+        const bool audible = solo != 0 ? ((solo >> c) & 1) != 0 : k.on->load() > 0.5f;
+        if (!audible)
+            continue;
+        mage::cab::CabRoom::SlotParams sp;
+        sp.micX = k.micX->load();
+        sp.micDist = k.micDist->load();
+        std::vector<float> ir;
+        {
+            const juce::ScopedLock lock(cabLock);
+            ir = cabSources[(size_t)c].analysis;
+        }
+        slots.push_back(c);
+        responses.push_back(mage::cab::CabRoom::responseOf(ir, sp, rate, length));
+    }
+    if (slots.size() < 2)
+        return false;
+
+    // Delay each slot so they all line up with the first, and flip any that come out
+    // upside down. Delays can't be negative, so shift everything up to the latest one.
+    std::vector<int> shift(slots.size(), 0);
+    std::vector<bool> flip(slots.size(), false);
+    for (size_t j = 1; j < slots.size(); ++j)
+    {
+        const auto [lag, inverted] = mage::cab::CabRoom::bestAlignment(responses[0], responses[j], rate, maxLag);
+        shift[j] = -lag;
+        flip[j] = inverted;
+    }
+    const int lowest = *std::min_element(shift.begin(), shift.end());
+
+    const auto set = [this](const juce::String& id, float value)
+    {
+        if (auto* param = state.getParameter(id))
+        {
+            param->beginChangeGesture();
+            param->setValueNotifyingHost(param->convertTo0to1(value));
+            param->endChangeGesture();
+        }
+    };
+    undoManager.beginNewTransaction("Auto-align cab");
+    for (size_t j = 0; j < slots.size(); ++j)
+    {
+        const float ms = (float)((shift[j] - lowest) / rate * 1000.0);
+        set(mage::cab::paramID(slots[j], "Delay"), juce::jlimit(0.0f, mage::cab::maxUserDelayMs, ms));
+        set(mage::cab::paramID(slots[j], "Invert"), flip[j] ? 1.0f : 0.0f);
+    }
+    undoManager.beginNewTransaction();
+    return true;
 }
 
 juce::AudioProcessorEditor* MageAudioProcessor::createEditor()
