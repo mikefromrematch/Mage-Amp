@@ -6,8 +6,10 @@
 // The Cab Room: a full-panel view over the amp face for blending up to three
 // cabinet slots and placing a mic in front of each one.
 
-// Side view of a speaker with a mic you drag around: up and down moves it from the
-// dust cap to the edge of the cone, left and right moves it closer or further back.
+// Where the mic goes, in two parts. On top, the front of the cab with one speaker
+// uncovered: drag the mic across it, from the dust cap in the middle out to the edge
+// of the cone. Underneath, a side-view strip: drag the mic back from the grille, up to
+// a foot away. Double-click either part to put that part back at the reference spot.
 class MicPad final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -17,17 +19,28 @@ public:
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
     void mouseDoubleClick(const juce::MouseEvent&) override;
+    void mouseMove(const juce::MouseEvent&) override;
     void setAccent(juce::Colour a) { accent = a; repaint(); }
 
 private:
-    juce::Rectangle<float> field() const;   // where the mic can go
-    juce::Point<float> micPoint() const;
-    void moveTo(juce::Point<float>);
+    enum class Zone { none, face, strip };
+    juce::Rectangle<float> faceArea() const;
+    juce::Rectangle<float> stripArea() const;
+    juce::Point<float> speakerCentre() const;
+    float speakerRadius() const;
+    float micTravel() const { return speakerRadius() * 0.9f; }   // micX = 1 here
+    juce::Rectangle<float> track() const;                        // distance strip travel
+    Zone zoneAt(juce::Point<float>) const;
+    void moveTo(Zone, juce::Point<float>);
+    void paintFace(juce::Graphics&);
+    void paintStrip(juce::Graphics&);
+
     juce::RangedAudioParameter* xParam = nullptr;
     juce::RangedAudioParameter* distParam = nullptr;
     std::unique_ptr<juce::ParameterAttachment> xAttach, distAttach;
     float micX = 0.0f, micDist = 0.0f;
-    bool dragging = false;
+    float angle = -0.785f;   // where on the speaker the mic sits (sound only depends on micX)
+    Zone dragging = Zone::none;
     juce::Colour accent;
 };
 

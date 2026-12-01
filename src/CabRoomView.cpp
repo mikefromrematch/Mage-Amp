@@ -29,54 +29,97 @@ MicPad::MicPad(juce::AudioProcessorValueTreeState& state, int slot, juce::Colour
     distAttach = std::make_unique<juce::ParameterAttachment>(*distParam, [this](float v) { micDist = v; repaint(); }, nullptr);
     xAttach->sendInitialUpdate();
     distAttach->sendInitialUpdate();
-    setTooltip("Drag the mic: up and down moves it from the dust cap to the cone edge, left and right "
-               "moves it closer or further back. Double-click to return it to the reference spot. "
+    setTooltip("Drag the mic across the speaker (cap in the middle, cone edge outside) and back along the strip "
+               "below (up to a foot away). Double-click either to return it to the reference spot. "
                "This shapes the tone like moving a mic; it isn't a recording of each position.");
-    setMouseCursor(juce::MouseCursor::PointingHandCursor);
 }
 
-juce::Rectangle<float> MicPad::field() const
+juce::Rectangle<float> MicPad::faceArea() const
 {
-    auto r = getLocalBounds().toFloat();
-    return { r.getX() + 112.0f, r.getY() + 38.0f, r.getWidth() - 112.0f - 26.0f, r.getHeight() - 38.0f - 40.0f };
+    return getLocalBounds().toFloat().withHeight(juce::jmax(120.0f, (float)getHeight() - 92.0f));
 }
 
-juce::Point<float> MicPad::micPoint() const
+juce::Rectangle<float> MicPad::stripArea() const
 {
-    const auto f = field();
-    return { f.getX() + micDist * f.getWidth(), f.getBottom() - micX * f.getHeight() };
+    const auto top = faceArea();
+    return getLocalBounds().toFloat().withTrimmedTop(top.getHeight() + 10.0f);
 }
 
-void MicPad::moveTo(juce::Point<float> pos)
+float MicPad::speakerRadius() const
 {
-    const auto f = field();
-    setParam(distParam, juce::jlimit(0.0f, 1.0f, (pos.x - f.getX()) / f.getWidth()));
-    setParam(xParam, juce::jlimit(0.0f, 1.0f, (f.getBottom() - pos.y) / f.getHeight()));
+    const auto f = faceArea();
+    return juce::jmin((f.getWidth() - 48.0f) * 0.22f, (f.getHeight() - 42.0f) * 0.5f);
+}
+
+juce::Point<float> MicPad::speakerCentre() const
+{
+    const auto f = faceArea();
+    const float gx = f.getX() + 24.0f, gw = f.getWidth() - 48.0f;
+    return { gx + gw * 0.27f, f.getY() + 28.0f + speakerRadius() };
+}
+
+juce::Rectangle<float> MicPad::track() const
+{
+    const auto r = stripArea();
+    return { r.getX() + 64.0f, r.getCentreY() - 6.0f, r.getWidth() - 64.0f - 92.0f, 12.0f };
+}
+
+MicPad::Zone MicPad::zoneAt(juce::Point<float> p) const
+{
+    if (stripArea().contains(p))
+        return Zone::strip;
+    if (faceArea().contains(p) && p.getDistanceFrom(speakerCentre()) <= speakerRadius() + 14.0f)
+        return Zone::face;
+    return Zone::none;
+}
+
+void MicPad::moveTo(Zone zone, juce::Point<float> p)
+{
+    if (zone == Zone::face)
+    {
+        const auto v = p - speakerCentre();
+        const float len = std::hypot(v.x, v.y);
+        if (len > 3.0f)
+            angle = std::atan2(v.y, v.x);
+        setParam(xParam, juce::jlimit(0.0f, 1.0f, len / micTravel()));
+        repaint();
+    }
+    else if (zone == Zone::strip)
+    {
+        const auto t = track();
+        setParam(distParam, juce::jlimit(0.0f, 1.0f, (p.x - t.getX()) / t.getWidth()));
+    }
+}
+
+void MicPad::mouseMove(const juce::MouseEvent& e)
+{
+    setMouseCursor(zoneAt(e.position) == Zone::none ? juce::MouseCursor::NormalCursor
+                                                    : juce::MouseCursor::PointingHandCursor);
 }
 
 void MicPad::mouseDown(const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu())
         return;
-    dragging = true;
-    xParam->beginChangeGesture();
-    distParam->beginChangeGesture();
-    moveTo(e.position);
+    dragging = zoneAt(e.position);
+    if (dragging == Zone::none)
+        return;
+    (dragging == Zone::face ? xParam : distParam)->beginChangeGesture();
+    moveTo(dragging, e.position);
 }
 
 void MicPad::mouseDrag(const juce::MouseEvent& e)
 {
-    if (dragging)
-        moveTo(e.position);
+    if (dragging != Zone::none)
+        moveTo(dragging, e.position);
 }
 
 void MicPad::mouseUp(const juce::MouseEvent&)
 {
-    if (!dragging)
+    if (dragging == Zone::none)
         return;
-    dragging = false;
-    xParam->endChangeGesture();
-    distParam->endChangeGesture();
+    (dragging == Zone::face ? xParam : distParam)->endChangeGesture();
+    dragging = Zone::none;
     repaint();
 }
 
@@ -84,127 +127,214 @@ void MicPad::mouseDoubleClick(const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu())
         return;
-    for (auto* p : { xParam, distParam })
-    {
-        p->beginChangeGesture();
-        p->setValueNotifyingHost(p->getDefaultValue());
-        p->endChangeGesture();
-    }
+    const auto zone = zoneAt(e.position);
+    if (zone == Zone::none)
+        return;
+    auto* p = zone == Zone::face ? xParam : distParam;
+    p->beginChangeGesture();
+    p->setValueNotifyingHost(p->getDefaultValue());
+    p->endChangeGesture();
 }
 
 void MicPad::paint(juce::Graphics& g)
 {
     useThemeOf(*this);
+    paintFace(g);
+    paintStrip(g);
+}
+
+void MicPad::paintFace(juce::Graphics& g)
+{
     const auto& T = currentTheme();
-    const auto r = getLocalBounds().toFloat();
-    const auto f = field();
+    const auto f = faceArea();
+    juce::Graphics::ScopedSaveState save(g);
+    juce::Path clip;
+    clip.addRoundedRectangle(f, 10.0f);
+    g.reduceClipRegion(clip);
+
+    // The cab: tolex, piping in the slot's colour, grille cloth. It runs off the bottom
+    // of the view, as if we're looking at the top half of a 4x12.
+    const auto tolex = f.withHeight(f.getHeight() + 80.0f);
+    g.setColour(T.metal.darker(0.35f));
+    g.fillRect(tolex);
+    g.setColour(accent.withAlpha(0.85f));
+    g.drawRoundedRectangle(tolex.reduced(8.0f), 6.0f, 2.2f);
+    const auto grille = tolex.reduced(20.0f);
+    g.setColour(T.face);
+    g.fillRoundedRectangle(grille, 4.0f);
+    {
+        // Diagonal weave.
+        juce::Graphics::ScopedSaveState s2(g);
+        g.reduceClipRegion(grille.toNearestInt());
+        g.setColour(ivory.withAlpha(0.035f));
+        for (float x = grille.getX() - grille.getHeight(); x < grille.getRight(); x += 6.0f)
+            g.drawLine(x, grille.getBottom(), x + grille.getHeight(), grille.getY(), 1.4f);
+
+        // Woven into the cloth: runes on the Arcane channel, little flowers on Fae.
+        const auto deco = (T.fae ? pink : violet).withAlpha(0.22f);
+        for (int row = 0; row < 3; ++row)
+            for (int col = 0; col < 9; ++col)
+            {
+                const float x = grille.getX() + 18.0f + (float)col * (grille.getWidth() - 36.0f) / 8.0f
+                              + (row % 2 == 0 ? 0.0f : (grille.getWidth() - 36.0f) / 16.0f);
+                const float y = grille.getY() + 16.0f + (float)row * 84.0f;
+                if (T.fae)
+                {
+                    g.setColour(deco);
+                    for (int k = 0; k < 5; ++k)
+                    {
+                        const float a = (float)k * juce::MathConstants<float>::twoPi / 5.0f;
+                        g.fillEllipse(juce::Rectangle<float>(5.0f, 5.0f).withCentre({ x + 4.0f * std::cos(a), y + 4.0f * std::sin(a) }));
+                    }
+                }
+                else
+                {
+                    static constexpr Rune runes[] = { Rune::gain, Rune::delay, Rune::reverb, Rune::spell,
+                                                      Rune::shimmer, Rune::drive, Rune::octave, Rune::freeze };
+                    drawSectionRune(g, runes[(row * 9 + col) % 8], juce::Rectangle<float>(16.0f, 16.0f).withCentre({ x, y }),
+                                    1.0f, deco);
+                }
+            }
+    }
+
+    const auto c = speakerCentre();
+    const float R = speakerRadius();
+
+    // The other speaker, behind the cloth.
+    {
+        const juce::Point<float> other { faceArea().getRight() - (c.x - faceArea().getX()), c.y };
+        g.setColour(T.bg.withAlpha(0.35f));
+        g.fillEllipse(juce::Rectangle<float>(R * 2.0f, R * 2.0f).withCentre(other));
+        g.setColour(ivory.withAlpha(0.08f));
+        g.drawEllipse(juce::Rectangle<float>(R * 2.0f, R * 2.0f).withCentre(other), 1.2f);
+        g.drawEllipse(juce::Rectangle<float>(R * 0.64f, R * 0.64f).withCentre(other), 1.0f);
+    }
+
+    // The uncovered speaker: cut-out rim, cone, rings, dust cap, surround.
+    g.setColour(T.bg);
+    g.fillEllipse(juce::Rectangle<float>(R * 2.0f + 18.0f, R * 2.0f + 18.0f).withCentre(c));
+    g.setColour(accent.withAlpha(0.55f));
+    g.drawEllipse(juce::Rectangle<float>(R * 2.0f + 18.0f, R * 2.0f + 18.0f).withCentre(c), 2.0f);
+    juce::ColourGradient cone(T.metal.brighter(0.15f), c.x, c.y, T.metal.darker(0.6f), c.x + R, c.y, true);
+    g.setGradientFill(cone);
+    g.fillEllipse(juce::Rectangle<float>(R * 2.0f, R * 2.0f).withCentre(c));
+    g.setColour(ivory.withAlpha(0.07f));
+    for (float k : { 0.78f, 0.56f })
+        g.drawEllipse(juce::Rectangle<float>(R * 2.0f * k, R * 2.0f * k).withCentre(c), 1.0f);
+    juce::ColourGradient dome(T.metal.brighter(0.7f), c.x - R * 0.12f, c.y - R * 0.12f, T.metal, c.x + R * 0.3f, c.y + R * 0.3f, true);
+    g.setGradientFill(dome);
+    g.fillEllipse(juce::Rectangle<float>(R * 0.64f, R * 0.64f).withCentre(c));
+    g.setColour(T.bg.withAlpha(0.9f));
+    g.drawEllipse(juce::Rectangle<float>(R * 2.0f - 4.0f, R * 2.0f - 4.0f).withCentre(c), 6.0f);
+
+    // Reference spot: the ring where the tone model is flat.
+    {
+        juce::Path ring;
+        const float rr = mage::cab::refMicX * micTravel();
+        ring.addEllipse(juce::Rectangle<float>(rr * 2.0f, rr * 2.0f).withCentre(c));
+        const float dashes[] = { 3.0f, 4.0f };
+        juce::PathStrokeType(1.0f).createDashedStroke(ring, ring, dashes, 2);
+        g.setColour(muted.withAlpha(0.55f));
+        g.fillPath(ring);
+    }
+
+    // The mic, head-on: smaller and with a softer shadow the further back it is.
+    const float scale = 1.0f - 0.45f * micDist;
+    const auto mic = c + juce::Point<float>(std::cos(angle), std::sin(angle)) * (micX * micTravel());
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.drawLine(mic.x, mic.y, mic.x + 70.0f, mic.y + 170.0f, 3.5f);
+    g.setColour(juce::Colours::black.withAlpha(0.5f - 0.35f * micDist));
+    g.fillEllipse(juce::Rectangle<float>(38.0f * scale, 38.0f * scale).withCentre(mic + juce::Point<float>(4.0f + 10.0f * micDist, 5.0f + 12.0f * micDist)));
+    if (dragging == Zone::face)
+    {
+        g.setColour(accent.withAlpha(0.25f));
+        g.fillEllipse(juce::Rectangle<float>(50.0f * scale, 50.0f * scale).withCentre(mic));
+    }
+    const auto head = juce::Rectangle<float>(34.0f * scale, 34.0f * scale).withCentre(mic);
+    g.setColour(ivory.withAlpha(0.92f));
+    g.fillEllipse(head);
+    g.setColour(accent);
+    g.drawEllipse(head, 2.5f);
+    g.setColour(T.metal);
+    g.drawEllipse(head.reduced(8.0f * scale), 1.0f);
+
+    // Readout plate.
+    const juce::Rectangle<float> plate(f.getRight() - 32.0f - 170.0f, f.getY() + 28.0f, 170.0f, 20.0f);
+    g.setColour(T.bg.withAlpha(0.9f));
+    g.fillRoundedRectangle(plate, 5.0f);
+    g.setColour(accent.withAlpha(0.45f));
+    g.drawRoundedRectangle(plate, 5.0f, 1.0f);
+    g.setColour(ivory);
+    g.setFont(font(11.5f, true, 0.1f));
+    g.drawText(mage::cab::micPlaceName(micX).toUpperCase() + "   " + juce::String(mage::cab::micInches(micDist), 1) + " IN",
+               plate, juce::Justification::centred);
+}
+
+void MicPad::paintStrip(juce::Graphics& g)
+{
+    const auto& T = currentTheme();
+    const auto r = stripArea();
+    const auto t = track();
 
     g.setColour(T.screen);
-    g.fillRoundedRectangle(r, 10.0f);
+    g.fillRoundedRectangle(r, 8.0f);
     g.setColour(accent.withAlpha(0.3f));
-    g.drawRoundedRectangle(r.reduced(0.5f), 10.0f, 1.2f);
+    g.drawRoundedRectangle(r.reduced(0.5f), 8.0f, 1.0f);
 
-    // Distance grid.
+    // Side view of the cab's front edge and the grille.
+    const float gx = t.getX();
+    g.setColour(T.metal.darker(0.35f));
+    g.fillRoundedRectangle(r.getX() + 14.0f, r.getY() + 12.0f, gx - r.getX() - 22.0f, r.getHeight() - 24.0f, 3.0f);
+    g.setColour(accent.withAlpha(0.7f));
+    g.drawRoundedRectangle(r.getX() + 14.0f, r.getY() + 12.0f, gx - r.getX() - 22.0f, r.getHeight() - 24.0f, 3.0f, 1.2f);
+    {
+        juce::Path grille;
+        grille.startNewSubPath(gx, r.getY() + 10.0f);
+        grille.lineTo(gx, r.getBottom() - 10.0f);
+        const float dashes[] = { 3.0f, 4.0f };
+        juce::PathStrokeType(1.2f).createDashedStroke(grille, grille, dashes, 2);
+        g.setColour(muted.withAlpha(0.7f));
+        g.fillPath(grille);
+    }
+
     g.setFont(font(10.0f, true, 0.12f));
     for (float inches : distanceMarks)
     {
-        const float x = f.getX() + distFromInches(inches) * f.getWidth();
-        g.setColour(dim.withAlpha(0.6f));
-        g.drawVerticalLine(juce::roundToInt(x), f.getY(), f.getBottom());
-        g.setColour(muted.withAlpha(0.8f));
-        g.drawText(juce::String((int)inches) + " IN", juce::Rectangle<float>(x - 24.0f, f.getBottom() + 8.0f, 48.0f, 14.0f),
+        const float x = t.getX() + distFromInches(inches) * t.getWidth();
+        g.setColour(dim.withAlpha(0.7f));
+        g.drawVerticalLine(juce::roundToInt(x), r.getY() + 12.0f, r.getBottom() - 22.0f);
+        g.setColour(muted.withAlpha(0.85f));
+        g.drawText(juce::String((int)inches) + " IN", juce::Rectangle<float>(x - 24.0f, r.getBottom() - 20.0f, 48.0f, 14.0f),
                    juce::Justification::centred);
     }
-    // Cap-to-edge guides.
-    for (float xv : { 0.15f, 0.45f, 0.75f })
-    {
-        const float y = f.getBottom() - xv * f.getHeight();
-        g.setColour(dim.withAlpha(0.35f));
-        g.drawHorizontalLine(juce::roundToInt(y), f.getX(), f.getRight());
-    }
+    g.setColour(muted);
+    g.drawText("DISTANCE", juce::Rectangle<float>(r.getRight() - 86.0f, r.getY() + 8.0f, 76.0f, 14.0f), juce::Justification::centredRight);
 
-    // The speaker, in cross-section: centre line along the bottom, cone edge at the top.
-    const float grilleX = f.getX() - 6.0f;
-    const float top = f.getY() - 6.0f, axis = f.getBottom();
-    {
-        // Magnet and basket.
-        g.setColour(T.metal.brighter(0.25f));
-        g.fillRoundedRectangle(r.getX() + 12.0f, axis - 46.0f, 26.0f, 46.0f, 3.0f);
-        g.setColour(T.metal.brighter(0.5f));
-        g.drawRoundedRectangle(r.getX() + 12.0f, axis - 46.0f, 26.0f, 46.0f, 3.0f, 1.0f);
-
-        // Cone: from the voice coil out to the surround.
-        juce::Path cone;
-        cone.startNewSubPath(r.getX() + 44.0f, axis - 30.0f);
-        cone.quadraticTo(grilleX - 46.0f, top + (axis - top) * 0.45f, grilleX - 12.0f, top + 4.0f);
-        juce::Path coneFill(cone);
-        coneFill.lineTo(r.getX() + 44.0f, top + 4.0f);
-        coneFill.closeSubPath();
-        g.setColour(accent.withAlpha(0.06f));
-        g.fillPath(coneFill);
-        g.setColour(ivory.withAlpha(0.7f));
-        g.strokePath(cone, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        // Surround roll.
-        g.drawEllipse(grilleX - 16.0f, top - 2.0f, 9.0f, 9.0f, 1.6f);
-        // Dust cap: a dome on the centre line.
-        juce::Path cap;
-        cap.startNewSubPath(r.getX() + 44.0f, axis - 30.0f);
-        cap.quadraticTo(r.getX() + 76.0f, axis - 24.0f, r.getX() + 78.0f, axis);
-        g.strokePath(cap, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-        // Grille.
-        juce::Path grille;
-        grille.startNewSubPath(grilleX, top - 6.0f);
-        grille.lineTo(grilleX, axis);
-        const float dashes[] = { 3.0f, 4.0f };
-        juce::PathStrokeType(1.2f).createDashedStroke(grille, grille, dashes, 2);
-        g.setColour(muted.withAlpha(0.6f));
-        g.fillPath(grille);
-
-        g.setColour(muted);
-        g.setFont(font(9.5f, true, 0.2f));
-        g.drawText("CAP", juce::Rectangle<float>(r.getX() + 6.0f, axis + 6.0f, 90.0f, 14.0f), juce::Justification::centred);
-        g.drawText("EDGE", juce::Rectangle<float>(grilleX - 60.0f, r.getY() + 10.0f, 56.0f, 14.0f), juce::Justification::centredRight);
-    }
-
-    // Reference spot (where the tone model is flat).
-    {
-        const juce::Point<float> ref { f.getX() + mage::cab::refMicDist * f.getWidth(),
-                                       f.getBottom() - mage::cab::refMicX * f.getHeight() };
-        g.setColour(muted.withAlpha(0.5f));
-        g.drawEllipse(juce::Rectangle<float>(12.0f, 12.0f).withCentre(ref), 1.0f);
-    }
-
-    // The mic, pointing at the speaker, with a beam to where it's aimed.
-    const auto mic = micPoint();
+    // The mic from the side, pointing at the grille.
+    const float hx = t.getX() + micDist * t.getWidth(), cy = t.getCentreY() - 4.0f;
     {
         juce::Path beam;
-        beam.startNewSubPath(mic);
-        beam.lineTo(grilleX, mic.y);
+        beam.startNewSubPath(gx, cy);
+        beam.lineTo(hx, cy);
         const float dashes[] = { 2.0f, 5.0f };
         juce::PathStrokeType(1.2f).createDashedStroke(beam, beam, dashes, 2);
         g.setColour(accent.withAlpha(0.6f));
         g.fillPath(beam);
-
-        g.setColour(accent.withAlpha(dragging ? 0.35f : 0.2f));
-        g.fillEllipse(juce::Rectangle<float>(34.0f, 34.0f).withCentre(mic));
-        const juce::Rectangle<float> body(mic.x + 2.0f, mic.y - 6.0f, 58.0f, 12.0f);
-        g.setColour(T.metal.brighter(0.6f));
-        g.fillRoundedRectangle(body, 5.0f);
-        g.setColour(accent.withAlpha(0.8f));
-        g.drawRoundedRectangle(body, 5.0f, 1.0f);
-        g.setColour(ivory);
-        g.fillEllipse(juce::Rectangle<float>(16.0f, 16.0f).withCentre(mic));
-        g.setColour(accent);
-        g.drawEllipse(juce::Rectangle<float>(16.0f, 16.0f).withCentre(mic), 2.0f);
     }
-
-    // Readout.
-    g.setColour(ivory.withAlpha(0.9f));
-    g.setFont(font(13.0f, true, 0.1f));
-    g.drawText(mage::cab::micPlaceName(micX).toUpperCase() + "   " + juce::String(mage::cab::micInches(micDist), 1) + " IN",
-               juce::Rectangle<float>(r.getRight() - 230.0f, r.getY() + 10.0f, 216.0f, 18.0f),
-               juce::Justification::centredRight);
+    if (dragging == Zone::strip)
+    {
+        g.setColour(accent.withAlpha(0.25f));
+        g.fillEllipse(juce::Rectangle<float>(30.0f, 30.0f).withCentre({ hx, cy }));
+    }
+    const juce::Rectangle<float> body(hx + 2.0f, cy - 6.0f, 62.0f, 12.0f);
+    g.setColour(T.metal.brighter(0.6f));
+    g.fillRoundedRectangle(body, 5.0f);
+    g.setColour(accent.withAlpha(0.8f));
+    g.drawRoundedRectangle(body, 5.0f, 1.0f);
+    g.setColour(ivory);
+    g.fillEllipse(juce::Rectangle<float>(16.0f, 16.0f).withCentre({ hx, cy }));
+    g.setColour(accent);
+    g.drawEllipse(juce::Rectangle<float>(16.0f, 16.0f).withCentre({ hx, cy }), 2.0f);
 }
 
 // ===========================================================================
