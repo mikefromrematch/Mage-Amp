@@ -60,17 +60,154 @@ void OrbButton::paint(juce::Graphics& g)
 
 // ===========================================================================
 OrbRoomView::OrbRoomView(MageAudioProcessor& p)
-    : on(p.state, mage::orb::onID(), "ON", cyan),
+    : processor(p),
+      on(p.state, mage::orb::onID(), "ON", cyan),
       place(p.state, mage::orb::placeID(), cyan),
       view(p.state, &p.orbTap)
 {
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &back, &on, &place, &view })
+    for (juce::Component* c : std::initializer_list<juce::Component*> {
+             &back, &on, &place, &view, &presetBox, &prevCurve, &nextCurve, &saveCurve, &deleteCurve })
         addAndMakeVisible(c);
+
+    // Orb presets: the same curves as MAGE Orb (factory ones and your own).
+    presetBox.setJustificationType(juce::Justification::centred);
+    presetBox.setTooltip("Orb presets: change the curve only (not ON or PRE / POST). Shared with MAGE Orb.");
+    presetBox.onAboutToShow = [this] { reloadPresets(); };
+    presetBox.onChange = [this]
+    {
+        if (const int id = presetBox.getSelectedId(); id > 0)
+            load(id - 1);
+    };
+    prevCurve.onClick = [this] { step(-1); };
+    nextCurve.onClick = [this] { step(1); };
+    saveCurve.onClick = [this] { saveDialog(); };
+    deleteCurve.onClick = [this]
+    {
+        const int index = library.indexOfCurrent(processor.state);
+        if (index < library.numFactory())
+            return;
+        const auto name = library.all()[(size_t)index].name;
+        auto options = juce::MessageBoxOptions::makeOptionsOkCancel(juce::MessageBoxIconType::QuestionIcon,
+            "Delete Orb preset", "Delete \"" + name + "\"? This cannot be undone.", "Delete", "Cancel", this);
+        juce::AlertWindow::showAsync(options, [safe = juce::Component::SafePointer<OrbRoomView>(this), name](int result)
+        {
+            if (safe != nullptr && result == 1)
+            {
+                safe->library.remove(name);
+                safe->lastLoaded.clear();
+                safe->shownText.clear();
+            }
+        });
+    };
+    reloadPresets();
     back.setTooltip("Close the Orb");
     back.onClick = [this] { if (onClose) onClose(); };
     on.setTooltip("Switch the Orb on or off");
     place.setTooltip("PRE: in front of the amp, like an EQ pedal (shapes what gets distorted). "
                      "POST: after the cab, like a mixing EQ.");
+}
+
+OrbRoomView::~OrbRoomView()
+{
+    if (dialog != nullptr)
+        dialog->setLookAndFeel(nullptr);
+}
+
+void OrbRoomView::reloadPresets()
+{
+    library.reload();
+    rebuildMenu();
+    shownText.clear();
+}
+
+void OrbRoomView::rebuildMenu()
+{
+    presetBox.clear(juce::dontSendNotification);
+    presetBox.addSectionHeading("FACTORY");
+    const auto& curves = library.all();
+    for (size_t i = 0; i < curves.size(); ++i)
+    {
+        if ((int)i == library.numFactory())
+        {
+            presetBox.addSeparator();
+            presetBox.addSectionHeading("YOURS (SHARED WITH MAGE ORB)");
+        }
+        presetBox.addItem(curves[i].name, (int)i + 1);
+    }
+    if ((int)curves.size() == library.numFactory())
+    {
+        presetBox.addSeparator();
+        presetBox.addSectionHeading("YOURS  (none saved yet)");
+    }
+    presetBox.setSelectedId(library.indexOfCurrent(processor.state) + 1, juce::dontSendNotification);
+}
+
+void OrbRoomView::load(int index)
+{
+    const auto& curves = library.all();
+    if (!juce::isPositiveAndBelow(index, (int)curves.size()))
+        return;
+    mage::orb::CurveLibrary::apply(processor.state, &processor.undoManager, curves[(size_t)index]);
+    lastLoaded = curves[(size_t)index].name;
+    shownText.clear();
+}
+
+void OrbRoomView::step(int delta)
+{
+    const int count = (int)library.all().size();
+    int current = library.indexOfCurrent(processor.state);
+    if (current < 0)
+        for (int i = 0; i < count; ++i)
+            if (library.all()[(size_t)i].name == lastLoaded)
+                current = i;
+    load(current < 0 ? (delta > 0 ? 0 : count - 1) : (current + delta + count) % count);
+}
+
+void OrbRoomView::saveDialog()
+{
+    const int index = library.indexOfCurrent(processor.state);
+    const auto suggestion = index >= library.numFactory() ? library.all()[(size_t)index].name
+                          : lastLoaded.isNotEmpty() ? lastLoaded + " (mine)" : juce::String("My Orb curve");
+    dialog = std::make_unique<juce::AlertWindow>("Save Orb Preset", "Name this curve:", juce::MessageBoxIconType::NoIcon, this);
+    dialog->setLookAndFeel(&getLookAndFeel());
+    dialog->addTextEditor("name", suggestion);
+    dialog->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    dialog->enterModalState(true, juce::ModalCallbackFunction::create(
+        [safe = juce::Component::SafePointer<OrbRoomView>(this)](int result)
+        {
+            if (safe == nullptr || safe->dialog == nullptr)
+                return;
+            const auto name = safe->dialog->getTextEditorContents("name");
+            if (result == 1)
+            {
+                if (safe->library.save(safe->processor.state, name))
+                {
+                    safe->lastLoaded = juce::File::createLegalFileName(name.trim());
+                    safe->rebuildMenu();
+                    safe->shownText.clear();
+                }
+                else
+                    juce::AlertWindow::showAsync(juce::MessageBoxOptions::makeOptionsOk(juce::MessageBoxIconType::WarningIcon,
+                        "Couldn't save the Orb preset", "Choose a name that isn't empty and isn't a factory preset name."), nullptr);
+            }
+            juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->dialog.reset(); });
+        }), false);
+}
+
+void OrbRoomView::refresh()
+{
+    if (presetBox.isPopupActive())
+        return;
+    const int index = library.indexOfCurrent(processor.state);
+    const auto text = index >= 0 ? library.all()[(size_t)index].name
+                    : lastLoaded.isNotEmpty() ? lastLoaded + "  *" : juce::String("Custom curve");
+    if (text != shownText)
+    {
+        shownText = text;
+        presetBox.setText(text, juce::dontSendNotification);
+        deleteCurve.setEnabled(index >= library.numFactory());
+    }
 }
 
 std::vector<std::pair<juce::Component*, juce::String>> OrbRoomView::learnables()
@@ -87,6 +224,10 @@ void OrbRoomView::applyTheme()
     place.setAccent(cyan);
     back.setColour(juce::TextButton::textColourOffId, ivory);
     view.applyTheme();
+    presetBox.setColour(juce::ComboBox::backgroundColourId, currentTheme().control);
+    presetBox.setColour(juce::ComboBox::outlineColourId, cyan.withAlpha(0.6f));
+    presetBox.setColour(juce::ComboBox::textColourId, ivory);
+    presetBox.setColour(juce::ComboBox::arrowColourId, muted);
     repaint();
 }
 
@@ -95,7 +236,13 @@ void OrbRoomView::resized()
     back.setBounds(24, 18, 170, 36);
     place.setBounds(getWidth() - 24 - 170, 20, 170, 32);
     on.setBounds(getWidth() - 24 - 170 - 100, 20, 84, 32);
-    view.setBounds(getLocalBounds().withTrimmedTop(70).withTrimmedBottom(46).reduced(40, 0));
+    const int cx = getWidth() / 2;
+    prevCurve.setBounds(cx - 190, 66, 36, 36);
+    presetBox.setBounds(cx - 148, 66, 260, 36);
+    nextCurve.setBounds(cx + 118, 66, 36, 36);
+    saveCurve.setBounds(cx + 162, 66, 36, 36);
+    deleteCurve.setBounds(cx + 206, 66, 36, 36);
+    view.setBounds(getLocalBounds().withTrimmedTop(114).withTrimmedBottom(46).reduced(40, 0));
 }
 
 void OrbRoomView::paint(juce::Graphics& g)

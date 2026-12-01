@@ -559,6 +559,8 @@ void MainPanel::showOverlay(juce::Component* overlay)
         overlay->toFront(false);
     if (overlay == &cabRoomView)
         cabRoomView.refresh();
+    if (overlay == &orbRoomView)
+        orbRoomView.reloadPresets();
     processor.tunerOpen.store(overlay == &tunerRoomView);
     updateMidiHighlight();
 }
@@ -621,6 +623,8 @@ void MainPanel::refresh()
         cabRoomView.refresh();
     if (tunerRoomView.isVisible())
         tunerRoomView.refresh();
+    if (orbRoomView.isVisible())
+        orbRoomView.refresh();
 
     auto& pm = processor.presets;
     const auto name = pm.getCurrentName() + (pm.isModified() ? "  *" : "");

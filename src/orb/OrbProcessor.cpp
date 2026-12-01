@@ -1,32 +1,6 @@
 #include "orb/OrbProcessor.h"
 #include "orb/OrbEditor.h"
-
-namespace
-{
-    // Band gains for 100, 200, 400, 800, 1.6k, 3.2k and 6.4k, then level.
-    mage::PresetManager::Factory curve(const juce::String& name, std::array<float, mage::orb::numBands> db, float level = 0.0f)
-    {
-        mage::PresetManager::Factory f { name, {} };
-        for (int b = 0; b < mage::orb::numBands; ++b)
-            f.values.push_back({ mage::orb::bandID(b), db[(size_t)b] });
-        f.values.push_back({ mage::orb::levelID(), level });
-        return f;
-    }
-
-    std::vector<mage::PresetManager::Factory> orbPresets()
-    {
-        return {
-            curve("Flat", { 0, 0, 0, 0, 0, 0, 0 }),
-            curve("Mid Focus", { -3, -1, 2, 5, 3, 0, -2 }, 1.0f),
-            curve("Solo Lift", { -2, 0, 3, 6, 4, 1, -1 }, 4.0f),
-            curve("Scooped", { 3, 1, -2, -6, -3, 2, 3 }, 1.5f),
-            curve("Tight Low End", { -8, -3, 0, 1, 0, 0, 0 }),
-            curve("Tame the Fizz", { 0, 0, 0, 0, 0, -4, -9 }),
-            curve("Glass Clean", { -2, -2, -1, 0, 1, 3, 4 }),
-            curve("Doom Weight", { 4, 3, 0, -2, -1, -3, -6 }, -1.0f),
-        };
-    }
-}
+#include "orb/OrbPresets.h"
 
 juce::AudioProcessorValueTreeState::ParameterLayout OrbAudioProcessor::createLayout()
 {
@@ -40,7 +14,7 @@ OrbAudioProcessor::OrbAudioProcessor()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       state(*this, &undoManager, "MAGEOrb", createLayout()),
-      presets(state, undoManager, orbPresets(), "Orb Presets"),
+      presets(state, undoManager, mage::orb::factoryPresets(), mage::orb::presetFolderName()),
       midiLearn(*this, "OrbMidiMap.xml")
 {
     midiLearn.loadDefault();
