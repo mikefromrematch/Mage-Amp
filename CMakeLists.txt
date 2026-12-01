@@ -45,6 +45,8 @@ target_sources(MAGE PRIVATE
     src/PluginEditor.cpp
     src/CabRoomView.cpp
     src/OrbRoomView.cpp
+    src/TunerRoomView.cpp
+    src/attuner/AttunerPanel.cpp
     src/orb/OrbView.cpp
     src/PresetManager.cpp
     src/MidiLearn.cpp
@@ -141,6 +143,7 @@ juce_generate_juce_header(MAGEAttuner)
 target_sources(MAGEAttuner PRIVATE
     src/attuner/AttunerProcessor.cpp
     src/attuner/AttunerEditor.cpp
+    src/attuner/AttunerPanel.cpp
     src/attuner/DesktopStrip.cpp
     src/attuner/DesktopNative.cpp
     src/ui/Widgets.cpp

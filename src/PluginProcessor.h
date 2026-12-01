@@ -4,6 +4,7 @@
 #include "dsp/SpellDSP.h"
 #include "dsp/CabRoom.h"
 #include "orb/OrbDSP.h"
+#include "attuner/TunerEngine.h"
 #include "PresetManager.h"
 #include "MidiLearn.h"
 #include "Pedals.h"
@@ -61,6 +62,12 @@ public:
 
     // The Orb (graphic EQ), before the amp or after the cab. The tap feeds its display.
     mage::orb::SpectrumTap orbTap;
+
+    // The tuner overlay: it listens to the raw guitar (before transpose and everything
+    // else). The engine runs on the message thread; tunerOpen is set by the editor.
+    mage::attuner::InputTap tunerTap;
+    mage::attuner::Engine tunerEngine;
+    std::atomic<bool> tunerOpen { false };
 
     // Metering, read by the editor's timer.
     std::atomic<float> inputPeak { 0.0f }, outputPeak { 0.0f };
@@ -123,7 +130,8 @@ private:
     std::array<int, mage::numPedals> placement {};  // 0 = off the board, 1 = before the amp, 2 = after
     std::array<bool, mage::numPedals> pedalWasOn {};
     juce::SmoothedValue<float> compOnS;
-    mage::orb::Equaliser orbPre, orbPost;            // only one is heard at a time (orbPlace)
+    mage::orb::Equaliser orbPre, orbPost;
+    juce::SmoothedValue<float> tunerGain;            // mutes the amp while tuning (if TUNER MUTE)            // only one is heard at a time (orbPlace)
     mage::cab::CabRoom cabRoom;
     std::atomic<int> cabSolo { 0 };                  // bit per slot
     juce::AudioBuffer<float> cabOut;                 // the Cab Room's stereo output

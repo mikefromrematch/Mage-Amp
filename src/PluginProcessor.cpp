@@ -109,6 +109,8 @@ MageAudioProcessor::MageAudioProcessor()
 {
     p = std::make_unique<Params>(state);
     presets.excludeFromPresets("transpose");
+    for (auto* id : { "tunerTuning", "tunerA4", "tunerMute" })   // tuner settings belong to you, not the tone
+        presets.excludeFromPresets(id);
     // The Cab Room is part of your rig: factory presets leave it alone, user presets
     // save it (IR files included), and older user presets without it don't touch it.
     presets.setExtraState({ mage::cab::paramPrefix(), "CabRoom",
@@ -278,6 +280,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout MageAudioProcessor::createLa
     ranged("lowCut", "Low Cut", 20.0f, 500.0f, 90.0f, 70.0f, hzText, "Hz");
     ranged("highCut", "High Cut", 3000.0f, 20000.0f, 8000.0f, 12000.0f, hzText, "Hz");
 
+    // Tuner overlay settings (not automatable; left out of presets).
+    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID { "tunerTuning", 1 }, "Tuner Tuning",
+        mage::attuner::tuningLabels(), 0, juce::AudioParameterChoiceAttributes().withAutomatable(false)));
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID { "tunerA4", 1 }, "Tuner Reference A4", 415, 466, 440,
+        juce::AudioParameterIntAttributes().withAutomatable(false)
+            .withStringFromValueFunction([](int v, int) { return juce::String(v) + " Hz"; })));
+    layout.add(std::make_unique<Bool>(juce::ParameterID { "tunerMute", 1 }, "Tuner Mute", true));
+
     // The Orb: 7-band graphic EQ, off by default, in front of the amp unless set to Post.
     mage::orb::addParameters(layout, true, false);
 
@@ -376,6 +386,9 @@ void MageAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock
     orbPre.prepare(sampleRate, 1);
     orbPost.prepare(sampleRate, 2);
     orbTap.setSampleRate(sampleRate);
+    tunerTap.prepare(sampleRate);
+    tunerGain.reset(sampleRate, 0.02);
+    tunerGain.setCurrentAndTargetValue(1.0f);
     cabRoom.prepare(sampleRate, maxBlock);
     cabOut.setSize(2, maxBlock, false, true, true);
     {
@@ -523,6 +536,7 @@ void MageAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     // ---- Guitar is mono: process input channel 1, fan out at the end. ----
     auto* m = mono.getWritePointer(0);
     juce::FloatVectorOperations::copy(m, buffer.getReadPointer(0), n);
+    tunerTap.push(m, n);   // the tuner hears the guitar as it comes in
     inputPeak.store(juce::jmax(inputPeak.load(), juce::FloatVectorOperations::findMaximum(m, n),
                                -juce::FloatVectorOperations::findMinimum(m, n)));
 
@@ -760,6 +774,17 @@ void MageAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         for (int ch = 0; ch < outCh; ++ch)
             buffer.applyGain(ch, 0, n, outputGain.getTargetValue());
     }
+
+    // ---- Tuner mute: silent while the tuner is open, if its MUTE AMP switch is on ----
+    const bool tunerMutes = tunerOpen.load() && state.getRawParameterValue("tunerMute")->load() > 0.5f;
+    tunerGain.setTargetValue(tunerMutes ? 0.0f : 1.0f);
+    if (tunerGain.isSmoothing() || tunerMutes)
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = tunerGain.getNextValue();
+            for (int ch = 0; ch < outCh; ++ch)
+                buffer.getWritePointer(ch)[i] *= g;
+        }
 
     float peak = 0.0f;
     for (int ch = 0; ch < outCh; ++ch)

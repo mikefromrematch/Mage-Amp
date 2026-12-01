@@ -85,7 +85,7 @@ MainPanel::MainPanel(MageAudioProcessor& p)
       spellSwitch(p.state, "spellEnabled", violet),
       compSustain(p.state, "compSustain", "SUSTAIN", violet), compLevel(p.state, "compLevel", "LEVEL", violet),
       compOn(p.state, "compEnabled", "ON", violet), compParallel(p.state, "compParallel", "BLEND", violet),
-      orbButton(p.state), cabRoomView(p), orbRoomView(p)
+      orbButton(p.state), cabRoomView(p), orbRoomView(p), tunerRoomView(p)
 {
     setLookAndFeel(&lnf);
     setSize(designWidth, designHeight);
@@ -235,6 +235,12 @@ MainPanel::MainPanel(MageAudioProcessor& p)
     addChildComponent(orbRoomView);
     orbRoomView.onClose = [this] { showOrb(false); };
 
+    // --- Tuner ---
+    addAndMakeVisible(tunerButton);
+    tunerButton.onClick = [this] { showTuner(true); };
+    addChildComponent(tunerRoomView);
+    tunerRoomView.onClose = [this] { showTuner(false); };
+
     // --- Delay: TIME knob swaps for a NOTE knob when tempo sync is on ---
     if (auto* sync = p.state.getParameter("delaySync"))
     {
@@ -262,6 +268,7 @@ MainPanel::MainPanel(MageAudioProcessor& p)
 
 MainPanel::~MainPanel()
 {
+    processor.tunerOpen.store(false);   // never leave the amp muted with no tuner on screen
     processor.midiLearn.cancelLearning();
     if (saveDialog != nullptr)
         saveDialog->setLookAndFeel(nullptr);
@@ -476,6 +483,7 @@ void MainPanel::applyTheme()
     cabRoomView.applyTheme();
     orbRoomView.applyTheme();
     orbButton.repaint();
+    tunerButton.repaint();
     presetBox.setColour(juce::ComboBox::backgroundColourId, theme->control);
     presetBox.setColour(juce::ComboBox::outlineColourId, blue.withAlpha(0.75f));
     presetBox.setColour(juce::ComboBox::textColourId, ivory);
@@ -543,26 +551,15 @@ void MainPanel::chooseCabinetIR()
         });
 }
 
-void MainPanel::showOrb(bool show)
+void MainPanel::showOverlay(juce::Component* overlay)
 {
-    if (show)
-        cabRoomView.setVisible(false);
-    orbRoomView.setVisible(show);
-    if (show)
-        orbRoomView.toFront(false);
-    updateMidiHighlight();
-}
-
-void MainPanel::showCabRoom(bool show)
-{
-    if (show)
-        orbRoomView.setVisible(false);
-    cabRoomView.setVisible(show);
-    if (show)
-    {
-        cabRoomView.toFront(false);
+    for (juce::Component* o : std::initializer_list<juce::Component*> { &cabRoomView, &orbRoomView, &tunerRoomView })
+        o->setVisible(o == overlay);
+    if (overlay != nullptr)
+        overlay->toFront(false);
+    if (overlay == &cabRoomView)
         cabRoomView.refresh();
-    }
+    processor.tunerOpen.store(overlay == &tunerRoomView);
     updateMidiHighlight();
 }
 
@@ -622,6 +619,8 @@ void MainPanel::refresh()
     updateCabSummary();
     if (cabRoomView.isVisible())
         cabRoomView.refresh();
+    if (tunerRoomView.isVisible())
+        tunerRoomView.refresh();
 
     auto& pm = processor.presets;
     const auto name = pm.getCurrentName() + (pm.isModified() ? "  *" : "");
@@ -709,7 +708,8 @@ bool MainPanel::isOnScreen(const juce::Component& c) const
     if (!c.isShowing())
         return false;
     // While an overlay is open only its own controls are in view.
-    for (const juce::Component* overlay : { (const juce::Component*)&cabRoomView, (const juce::Component*)&orbRoomView })
+    for (const juce::Component* overlay : { (const juce::Component*)&cabRoomView, (const juce::Component*)&orbRoomView,
+                                            (const juce::Component*)&tunerRoomView })
         if (overlay->isVisible())
             return overlay->isParentOf(&c);
     return true;
@@ -1058,8 +1058,10 @@ void MainPanel::resized()
     // The Cab Room covers everything below the header, so presets and meters stay in view.
     cabRoomView.setBounds(0, 79, designWidth, designHeight - 79);
     orbRoomView.setBounds(0, 79, designWidth, designHeight - 79);
-    // The ORB button sits on the horizon line, left of the wordmark.
+    tunerRoomView.setBounds(0, 79, designWidth, designHeight - 79);
+    // The ORB and TUNER buttons sit on the horizon line, left of the wordmark.
     orbButton.setBounds(i(20, 94, 150, 34));
+    tunerButton.setBounds(i(180, 94, 150, 34));
 }
 
 // ===========================================================================

@@ -4,6 +4,7 @@
 #include "ui/Widgets.h"
 #include "CabRoomView.h"
 #include "OrbRoomView.h"
+#include "TunerRoomView.h"
 
 // The whole UI is laid out on a fixed 1600x900 design canvas (MainPanel) and
 // scaled uniformly to the window, so knobs stay round and text scales too.
@@ -37,8 +38,10 @@ private:
     void rebuildPresetList();
     void savePresetDialog();
     void chooseCabinetIR();
-    void showCabRoom(bool show);
-    void showOrb(bool show);
+    void showCabRoom(bool show) { showOverlay(show ? &cabRoomView : nullptr); }
+    void showOrb(bool show)     { showOverlay(show ? &orbRoomView : nullptr); }
+    void showTuner(bool show)   { showOverlay(show ? &tunerRoomView : nullptr); }
+    void showOverlay(juce::Component* overlay);   // nullptr: back to the amp face
     void updateCabSummary();
     bool isOnScreen(const juce::Component&) const;   // visible and not under an open overlay
     juce::Rectangle<int> boundsInPanel(const juce::Component&) const;
@@ -147,8 +150,10 @@ private:
 
     // Declared last: they build their own controls from the processor's state.
     OrbButton orbButton;
+    TunerButton tunerButton;
     CabRoomView cabRoomView;
     OrbRoomView orbRoomView;
+    TunerRoomView tunerRoomView;
     bool gateLed = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainPanel)
