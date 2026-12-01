@@ -37,6 +37,7 @@ namespace layout
 // ===========================================================================
 MainPanel::MainPanel(MageAudioProcessor& p)
     : processor(p),
+      transpose(p.state, "transpose", "TRANSPOSE", pink),
       gain(p.state, "gain", "GAIN"), bass(p.state, "bass", "BASS"), mid(p.state, "mid", "MIDDLE"),
       treble(p.state, "treble", "TREBLE"), presence(p.state, "presence", "PRESENCE"),
       depth(p.state, "depth", "DEPTH"), master(p.state, "master", "MASTER"),
@@ -83,17 +84,18 @@ MainPanel::MainPanel(MageAudioProcessor& p)
       spellCast(p.state, "spellCast", "CAST", violet),
       spellSwitch(p.state, "spellEnabled", violet),
       compSustain(p.state, "compSustain", "SUSTAIN", violet), compLevel(p.state, "compLevel", "LEVEL", violet),
-      compOn(p.state, "compEnabled", "ON", violet), compParallel(p.state, "compParallel", "BLEND", violet)
+      compOn(p.state, "compEnabled", "ON", violet), compParallel(p.state, "compParallel", "BLEND", violet),
+      cabRoomView(p)
 {
     setLookAndFeel(&lnf);
     setSize(designWidth, designHeight);
 
     for (juce::Component* c : std::initializer_list<juce::Component*> {
-             &prevPreset, &presetBox, &nextPreset, &savePreset, &deletePreset, &undoButton, &redoButton,
+             &prevPreset, &presetBox, &nextPreset, &savePreset, &deletePreset, &undoButton, &redoButton, &transpose,
              &inMeter, &outMeter, &outMeterTall,
              &frieze, &gain, &bass, &mid, &treble, &presence, &depth, &master,
              &gateThreshold, &gateRelease, &gateOn, &gatePost,
-             &lowCut, &highCut, &loadIR, &bypassIR,
+             &lowCut, &highCut, &loadIR, &bypassIR, &openCabRoom,
              &octaveMix, &octaveTone, &octaveLevel,
              &drive, &driveTone, &driveLevel, &driveBoost,
              &delayTime, &delayDivision, &delayFeedback, &delayMix, &delaySync,
@@ -148,7 +150,7 @@ MainPanel::MainPanel(MageAudioProcessor& p)
 
     // --- MIDI Learn: right-click any of these to map it to a MIDI CC ---
     learnables = {
-        { &gain, "gain" }, { &bass, "bass" }, { &mid, "mid" }, { &treble, "treble" }, { &presence, "presence" },
+        { &transpose, "transpose" }, { &gain, "gain" }, { &bass, "bass" }, { &mid, "mid" }, { &treble, "treble" }, { &presence, "presence" },
         { &depth, "depth" }, { &master, "master" }, { &gateThreshold, "gate" }, { &gateRelease, "gateDecay" },
         { &gateOn, "gateEnabled" }, { &gatePost, "gatePost" }, { &lowCut, "lowCut" }, { &highCut, "highCut" },
         { &octaveMix, "octaveMix" }, { &octaveTone, "octaveTone" }, { &octaveLevel, "octaveLevel" },
@@ -172,6 +174,8 @@ MainPanel::MainPanel(MageAudioProcessor& p)
         { &spellPitchShift, "spellPitchShift" }, { &spellPitchGlide, "spellPitchGlide" }, { &spellPitchDetune, "spellPitchDetune" },
         { &spellPitchMix, "spellPitchMix" }, { &spellSwellAttack, "spellSwellAttack" }, { &spellSwellBloom, "spellSwellBloom" },
         { &spellSwellSize, "spellSwellSize" }, { &spellSwellMix, "spellSwellMix" }, { &spellCast, "spellCast" }, { &spellSwitch, "spellEnabled" } };
+    for (auto& l : cabRoomView.learnables())
+        learnables.push_back(l);
     for (auto& [control, id] : learnables)
         control->addMouseListener(this, true);
 
@@ -208,14 +212,20 @@ MainPanel::MainPanel(MageAudioProcessor& p)
     };
     undoButton.onClick = [this] { processor.undoManager.undo(); };
     redoButton.onClick = [this] { processor.undoManager.redo(); };
+    transpose.setTooltip("Transpose: shifts your guitar up or down in semitones, like retuning it "
+                         "(click - / +, scroll, or double-click for 0). Not saved in presets.");
 
     // --- Cabinet ---
     loadIR.setColour(juce::TextButton::textColourOffId, pink);
-    loadIR.setTooltip("Load a cabinet impulse response (.wav / .aiff)");
+    loadIR.setTooltip("Load a cabinet impulse response (.wav / .aiff) into cab A");
     loadIR.onClick = [this] { chooseCabinetIR(); };
     bypassIR.setColour(juce::TextButton::textColourOffId, muted);
-    bypassIR.setTooltip("Unload the IR and use MAGE's built-in cabinet voicing");
-    bypassIR.onClick = [this] { processor.bypassCabinetIR(); };
+    bypassIR.setTooltip("Unload cab A's IR and use MAGE's built-in cabinet voicing");
+    bypassIR.onClick = [this] { processor.useBuiltInCab(0); };
+    openCabRoom.setTooltip("Open the Cab Room: blend up to three cabs and place a mic on each");
+    openCabRoom.onClick = [this] { showCabRoom(true); };
+    addChildComponent(cabRoomView);
+    cabRoomView.onClose = [this] { showCabRoom(false); };
 
     // --- Delay: TIME knob swaps for a NOTE knob when tempo sync is on ---
     if (auto* sync = p.state.getParameter("delaySync"))
@@ -454,6 +464,8 @@ void MainPanel::applyTheme()
     outMeterTall.setColours(violet, pink);
     loadIR.setColour(juce::TextButton::textColourOffId, pink);
     bypassIR.setColour(juce::TextButton::textColourOffId, muted);
+    openCabRoom.setColour(juce::TextButton::textColourOffId, cyan);
+    cabRoomView.applyTheme();
     presetBox.setColour(juce::ComboBox::backgroundColourId, theme->control);
     presetBox.setColour(juce::ComboBox::outlineColourId, blue.withAlpha(0.75f));
     presetBox.setColour(juce::ComboBox::textColourId, ivory);
@@ -515,10 +527,61 @@ void MainPanel::chooseCabinetIR()
             if (safe == nullptr)
                 return;
             const auto file = chooser.getResult();
-            if (file.existsAsFile() && !safe->processor.loadCabinetIR(file))
+            if (file.existsAsFile() && !safe->processor.loadCabIR(0, file))
                 juce::AlertWindow::showAsync(juce::MessageBoxOptions::makeOptionsOk(juce::MessageBoxIconType::WarningIcon,
                     "Unsupported impulse response", "Please choose a WAV or AIFF file."), nullptr);
         });
+}
+
+void MainPanel::showCabRoom(bool show)
+{
+    cabRoomView.setVisible(show);
+    if (show)
+    {
+        cabRoomView.toFront(false);
+        cabRoomView.refresh();
+    }
+    updateMidiHighlight();
+}
+
+void MainPanel::updateCabSummary()
+{
+    // Which cabs are on, and what's in them, for the screen on the amp face.
+    juce::StringArray letters, names;
+    bool anyIR = false;
+    for (int c = 0; c < MageAudioProcessor::numCabSlots; ++c)
+    {
+        if (processor.state.getRawParameterValue(mage::cab::paramID(c, "On"))->load() < 0.5f)
+            continue;
+        letters.add(juce::String::charToString((juce::juce_wchar)('A' + c)));
+        const bool ir = processor.cabUsesIR(c);
+        anyIR = anyIR || ir;
+        names.add(ir ? processor.getCabIRName(c) : juce::String("BUILT-IN 4x12"));
+    }
+    juce::String title, text;
+    if (letters.isEmpty())
+    {
+        title = "CABINET";
+        text = "ALL CABS OFF";
+    }
+    else if (letters.size() == 1)
+    {
+        title = (anyIR ? "IMPULSE RESPONSE" : "CABINET") + (letters[0] == "A" ? juce::String() : "  " + letters[0]);
+        text = names[0];
+    }
+    else
+    {
+        title = "BLEND  " + letters.joinIntoString(" + ");
+        text = names.joinIntoString("  /  ");
+    }
+    if (title != cabTitle || text != cabText || anyIR != cabTextIsIR)
+    {
+        cabTitle = title;
+        cabText = text;
+        cabTextIsIR = anyIR;
+        repaint(layout::i(layout::cab.getX(), layout::cab.getY() + 40.0f, layout::cab.getWidth(), 70.0f));
+    }
+    bypassIR.setEnabled(processor.cabUsesIR(0) || processor.isCabIRMissing(0));
 }
 
 void MainPanel::refresh()
@@ -534,13 +597,9 @@ void MainPanel::refresh()
         repaint(layout::i(layout::gate.getRight() - 30.0f, layout::gate.getY() + 12.0f, 24.0f, 24.0f));
     }
 
-    const auto ir = processor.hasCabinetIR() ? processor.getCabinetIRName() : juce::String();
-    if (ir != irDisplayName || irDisplayName.isEmpty())
-    {
-        irDisplayName = ir.isEmpty() ? juce::String(" ") : ir; // " " marks "built-in" so we don't repaint every tick
-        repaint(layout::i(layout::cab.getX(), layout::cab.getY() + 40.0f, layout::cab.getWidth(), 70.0f));
-        bypassIR.setEnabled(processor.hasCabinetIR());
-    }
+    updateCabSummary();
+    if (cabRoomView.isVisible())
+        cabRoomView.refresh();
 
     auto& pm = processor.presets;
     const auto name = pm.getCurrentName() + (pm.isModified() ? "  *" : "");
@@ -573,7 +632,7 @@ void MainPanel::mouseDown(const juce::MouseEvent& e)
         return;
     for (auto* c = e.originalComponent; c != nullptr && c != this; c = c->getParentComponent())
         for (auto& [control, id] : learnables)
-            if (control == c)
+            if (control == c && isOnScreen(*control))
             {
                 showMidiMenu(*control, id);
                 return;
@@ -618,9 +677,22 @@ void MainPanel::showMidiMenu(juce::Component& control, const juce::String& param
         });
 }
 
+juce::Rectangle<int> MainPanel::boundsInPanel(const juce::Component& c) const
+{
+    return getLocalArea(&c, c.getLocalBounds());
+}
+
+bool MainPanel::isOnScreen(const juce::Component& c) const
+{
+    if (!c.isShowing())
+        return false;
+    // While the Cab Room is open only its own controls are in view.
+    return !cabRoomView.isVisible() || cabRoomView.isParentOf(&c);
+}
+
 juce::Rectangle<int> MainPanel::midiBadgeArea(const juce::Component& c) const
 {
-    const auto b = c.getBounds();
+    const auto b = boundsInPanel(c);
     return { b.getCentreX() - 92, b.getY() - 26, 184, 22 };
 }
 
@@ -641,8 +713,8 @@ void MainPanel::updateMidiHighlight()
     const auto learning = learn.getLearningParam();
     const auto shown = learning.isNotEmpty() ? learning : (flashFrames > 0 ? flashParam : juce::String());
     juce::Rectangle<int> area;
-    if (auto* c = findLearnable(shown); c != nullptr && c->isVisible())
-        area = c->getBounds().expanded(8).getUnion(midiBadgeArea(*c)).expanded(4);
+    if (auto* c = findLearnable(shown); c != nullptr && isOnScreen(*c))
+        area = boundsInPanel(*c).expanded(8).getUnion(midiBadgeArea(*c)).expanded(4);
 
     if (!highlightArea.isEmpty())
         repaint(highlightArea);
@@ -655,7 +727,7 @@ void MainPanel::updateMidiHighlight()
 void MainPanel::paintOverChildren(juce::Graphics& g)
 {
     auto* c = findLearnable(highlightParam);
-    if (c == nullptr || !c->isVisible())
+    if (c == nullptr || !isOnScreen(*c))
         return;
     useTheme(*theme);
 
@@ -666,7 +738,7 @@ void MainPanel::paintOverChildren(juce::Graphics& g)
     const auto colour = learning ? pink : cyan;
 
     g.setColour(colour.withAlpha(0.9f * pulse));
-    g.drawRoundedRectangle(c->getBounds().toFloat().expanded(6.0f), 10.0f, 2.0f);
+    g.drawRoundedRectangle(boundsInPanel(*c).toFloat().expanded(6.0f), 10.0f, 2.0f);
 
     const auto badge = midiBadgeArea(*c).toFloat();
     g.setColour(bg.withAlpha(0.92f));
@@ -707,9 +779,9 @@ void MainPanel::paint(juce::Graphics& g)
 
     g.setFont(font(15.0f, true, 0.1f));
     g.setColour(cyan);
-    g.drawText("IN", 1000.0f, 26.0f, 36.0f, 28.0f, juce::Justification::centredRight);
+    g.drawText("IN", 1116.0f, 26.0f, 36.0f, 28.0f, juce::Justification::centredRight);
     g.setColour(pink);
-    g.drawText("OUT", 1262.0f, 26.0f, 50.0f, 28.0f, juce::Justification::centredRight);
+    g.drawText("OUT", 1340.0f, 26.0f, 50.0f, 28.0f, juce::Justification::centredRight);
 
     // ---- Horizon wordmark ----
     // The brush "Mage" wordmark sits on the horizon line; the lines and etchings stop short of it.
@@ -828,14 +900,13 @@ void MainPanel::paint(juce::Graphics& g)
         g.fillRoundedRectangle(screen, 6.0f);
         g.setColour(pink.withAlpha(0.35f));
         g.drawRoundedRectangle(screen, 6.0f, 1.2f);
-        const bool hasIR = processor.hasCabinetIR();
         g.setColour(muted);
         g.setFont(font(9.5f, true, 0.2f));
-        g.drawText(hasIR ? "IMPULSE RESPONSE" : "CABINET", screen.withHeight(22.0f), juce::Justification::centred);
-        g.setColour(hasIR ? pink.brighter(0.2f) : ivory.withAlpha(0.85f));
+        g.drawText(cabTitle, screen.withHeight(22.0f), juce::Justification::centred);
+        g.setColour(cabTextIsIR ? pink.brighter(0.2f) : ivory.withAlpha(0.85f));
         g.setFont(font(13.0f, true));
-        g.drawFittedText(hasIR ? processor.getCabinetIRName() : "BUILT-IN 4x12",
-                         screen.withTrimmedTop(20.0f).reduced(6.0f, 2.0f).toNearestInt(), juce::Justification::centred, 2);
+        g.drawFittedText(cabText, screen.withTrimmedTop(20.0f).reduced(6.0f, 2.0f).toNearestInt(),
+                         juce::Justification::centred, 2);
     }
 
     // ---- Pedals ----
@@ -907,8 +978,9 @@ void MainPanel::resized()
     deletePreset.setBounds(i(782, 19, 40, 40));
     undoButton.setBounds(i(850, 19, 40, 40));
     redoButton.setBounds(i(896, 19, 40, 40));
-    inMeter.setBounds(i(1044, 32, 200, 14));
-    outMeter.setBounds(i(1318, 32, 200, 14));
+    transpose.setBounds(i(956, 19, 150, 40));
+    inMeter.setBounds(i(1160, 32, 170, 14));
+    outMeter.setBounds(i(1396, 32, 170, 14));
 
     // Amp
     {
@@ -941,8 +1013,9 @@ void MainPanel::resized()
     // Cabinet
     {
         const auto r = layout::cab;
-        loadIR.setBounds(i(r.getX() + 16.0f, r.getY() + 112.0f, r.getWidth() - 32.0f, 30.0f));
-        bypassIR.setBounds(i(r.getX() + 16.0f, r.getY() + 148.0f, r.getWidth() - 32.0f, 26.0f));
+        loadIR.setBounds(i(r.getX() + 16.0f, r.getY() + 112.0f, 66.0f, 28.0f));
+        bypassIR.setBounds(i(r.getX() + 88.0f, r.getY() + 112.0f, 66.0f, 28.0f));
+        openCabRoom.setBounds(i(r.getX() + 16.0f, r.getY() + 146.0f, r.getWidth() - 32.0f, 30.0f));
         lowCut.setBounds(i(r.getX() + 10.0f, r.getY() + 186.0f, 75.0f, 112.0f));
         highCut.setBounds(i(r.getX() + 85.0f, r.getY() + 186.0f, 75.0f, 112.0f));
     }
@@ -956,6 +1029,9 @@ void MainPanel::resized()
         output.setBounds(i(r.getX() + 24.0f, r.getY() + 66.0f, 192.0f, 236.0f));
         outMeterTall.setBounds(i(r.getRight() - 46.0f, r.getY() + 24.0f, 18.0f, r.getHeight() - 56.0f));
     }
+
+    // The Cab Room covers everything below the header, so presets and meters stay in view.
+    cabRoomView.setBounds(0, 79, designWidth, designHeight - 79);
 }
 
 // ===========================================================================

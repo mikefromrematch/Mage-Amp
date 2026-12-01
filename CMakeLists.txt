@@ -43,6 +43,7 @@ juce_generate_juce_header(MAGE)
 target_sources(MAGE PRIVATE
     src/PluginProcessor.cpp
     src/PluginEditor.cpp
+    src/CabRoomView.cpp
     src/PresetManager.cpp
     src/MidiLearn.cpp
     src/ui/Widgets.cpp

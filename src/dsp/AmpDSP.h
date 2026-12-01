@@ -376,6 +376,164 @@ private:
 };
 
 // ---------------------------------------------------------------------------
+// Transpose: low-latency pitch shift for the guitar input (+/-12 semitones).
+// One read head runs through a short delay line at the pitch ratio. When it
+// drifts out of its window it jumps by whole waveform cycles (the jump length
+// is picked by correlation, so the splice lands on a matching cycle) and the
+// old and new heads are crossfaded briefly. The window shrinks to fit the note
+// being played, so higher notes get less delay; it opens back up as soon as a
+// splice can't find a good match (a lower note arrived). Splicing on matching
+// cycles is what keeps single notes and riffs clean at ~10-20 ms of delay; big
+// chords warble a little, as with any low-latency shifter.
+class Transposer
+{
+public:
+    void prepare(double newSampleRate)
+    {
+        sampleRate = newSampleRate;
+        fadeLength = juce::jmax(16, juce::roundToInt(sampleRate * 0.006));
+        corrLength = juce::jmax(16, juce::roundToInt(sampleRate * 0.004));
+        minJump = juce::jmax(8, juce::roundToInt(sampleRate * 0.004));
+        maxJump = juce::jmax(minJump * 2 + 8, juce::roundToInt(sampleRate * 0.017));
+        glide = static_cast<float>(std::exp(-1.0 / (sampleRate * 0.02)));
+        buffer.prepare(static_cast<int>(sampleRate * 0.08) + maxJump);
+        coarse.assign(static_cast<size_t>(maxJump / 2 + 2), 0.0f);
+        reset();
+    }
+
+    void reset()
+    {
+        buffer.reset();
+        ratio = targetRatio;
+        engage();
+    }
+
+    void setSemitones(float semitones) noexcept { targetRatio = std::pow(2.0f, semitones / 12.0f); }
+
+    // Restart the read head mid-window (call before resuming after feed()).
+    void engage() noexcept
+    {
+        window = maxJump;
+        delay = static_cast<float>(minDelay() + window / 2);
+        fadeLeft = 0;
+    }
+
+    // While transpose is off, keep the delay line filled so switching on is seamless.
+    void feed(float x) noexcept { buffer.push(x); }
+
+    float currentDelay() const noexcept { return delay; }
+
+    float process(float x) noexcept
+    {
+        buffer.push(x);
+        ratio = targetRatio + (ratio - targetRatio) * glide;
+        const float drift = 1.0f - ratio;   // > 0: shifting down, the delay grows
+        delay += drift;
+
+        float y = buffer.read(delay);
+        if (fadeLeft > 0)
+        {
+            oldDelay += drift;
+            const float t = static_cast<float>(fadeLeft) / static_cast<float>(fadeLength);   // 1 -> 0
+            const float w = 0.5f - 0.5f * std::cos(juce::MathConstants<float>::pi * t);
+            y += (buffer.read(oldDelay) - y) * w;
+            --fadeLeft;
+            return y;
+        }
+
+        const int lo = minDelay();
+        if (delay > static_cast<float>(lo + window))
+            splice(-1, lo);
+        else if (delay < static_cast<float>(lo))
+            splice(1, lo);
+        return y;
+    }
+
+private:
+    // Keep the head far enough from "now" for the correlation window and, when
+    // shifting up, for the head to keep closing in during a crossfade.
+    int minDelay() const noexcept
+    {
+        return corrLength + 4 + static_cast<int>(static_cast<float>(fadeLength) * juce::jmax(0.0f, targetRatio - 1.0f));
+    }
+
+    // dir -1: jump towards "now" (shifting down); +1: jump back in time (shifting up).
+    void splice(int dir, int lo) noexcept
+    {
+        const int base = static_cast<int>(delay);
+        // Shifting up, the head closes in by (ratio - 1) per sample, so a jump has to
+        // outlast its own crossfade or the shifter would be crossfading all the time.
+        const int shortest = dir < 0 ? minJump
+                                     : juce::jmax(minJump, juce::roundToInt(fadeLength * 1.5f * juce::jmax(0.0f, targetRatio - 1.0f)));
+        // Land inside [lo, lo + maxJump].
+        const int longest = juce::jmin(maxJump, dir < 0 ? base - lo : lo + maxJump - base);
+        int best = juce::jlimit(shortest, juce::jmax(shortest, longest), (shortest + longest) / 2);
+        double match = 0.0;
+        int period = best;
+
+        double energyA = 0.0;
+        for (int k = 0; k < corrLength; k += 2)
+        {
+            const float a = buffer.readInt(base - k);
+            energyA += static_cast<double>(a) * a;
+        }
+        if (energyA > 1.0e-9 && longest > shortest)
+        {
+            auto correlation = [&](int L)
+            {
+                const int b0 = base + dir * L;
+                double cross = 0.0, energyB = 0.0;
+                for (int k = 0; k < corrLength; k += 2)
+                {
+                    const float a = buffer.readInt(base - k);
+                    const float b = buffer.readInt(b0 - k);
+                    cross += static_cast<double>(a) * b;
+                    energyB += static_cast<double>(b) * b;
+                }
+                return cross / std::sqrt(energyA * energyB + 1.0e-12);
+            };
+            // Shifting down, prefer longer jumps (fewer splices); shifting up, prefer
+            // shorter ones (lower delay). Coarse search on every other lag, then refine.
+            const double bias = dir < 0 ? 0.02 : -0.02;
+            auto score = [&](int L) { return correlation(L) + bias * L / maxJump; };
+            double bestScore = -1.0e9, bestCorr = -1.0;
+            for (int L = shortest, n = 0; L <= longest; L += 2, ++n)
+            {
+                const double c = correlation(L);
+                coarse[static_cast<size_t>(n)] = static_cast<float>(c);
+                bestCorr = juce::jmax(bestCorr, c);
+                const double s = c + bias * L / maxJump;
+                if (s > bestScore) { bestScore = s; best = L; }
+            }
+            // The note's period: the shortest lag that matches about as well as the best one.
+            period = best;
+            for (int L = shortest, n = 0; L <= longest; L += 2, ++n)
+                if (coarse[static_cast<size_t>(n)] >= juce::jmax(0.8, bestCorr * 0.95)) { period = L; break; }
+            for (int L = juce::jmax(shortest, best - 1); L <= juce::jmin(longest, best + 1); ++L)
+            {
+                const double s = score(L);
+                if (s > bestScore) { bestScore = s; best = L; }
+            }
+            match = correlation(best);
+        }
+
+        // A clean match means `best` is (a multiple of) the note's period: size the
+        // window to it. A poor match usually means a lower note: open the window up.
+        window = match > 0.8 ? juce::jlimit(minJump * 2, maxJump, juce::roundToInt(period * 1.25f)) : maxJump;
+
+        oldDelay = delay;
+        delay += static_cast<float>(dir * best);
+        fadeLeft = fadeLength;
+    }
+
+    RingBuffer buffer;
+    std::vector<float> coarse;   // correlation per coarse lag, reused by every splice
+    double sampleRate = 44100.0;
+    int fadeLength = 288, corrLength = 288, minJump = 192, maxJump = 816, window = 816, fadeLeft = 0;
+    float ratio = 1.0f, targetRatio = 1.0f, glide = 0.999f, delay = 600.0f, oldDelay = 600.0f;
+};
+
+// ---------------------------------------------------------------------------
 // Shimmer: an 8-line feedback-delay-network reverb with a pitch shifter in its
 // feedback path, so every pass round the tank climbs an octave (or a fifth)
 // and the tail blooms into a choir-like halo. Mono in, stereo out.
