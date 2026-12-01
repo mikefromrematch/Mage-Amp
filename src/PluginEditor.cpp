@@ -37,6 +37,7 @@ namespace layout
 // ===========================================================================
 MainPanel::MainPanel(MageAudioProcessor& p)
     : processor(p),
+      transpose(p.state, "transpose", "TRANSPOSE", pink),
       gain(p.state, "gain", "GAIN"), bass(p.state, "bass", "BASS"), mid(p.state, "mid", "MIDDLE"),
       treble(p.state, "treble", "TREBLE"), presence(p.state, "presence", "PRESENCE"),
       depth(p.state, "depth", "DEPTH"), master(p.state, "master", "MASTER"),
@@ -89,7 +90,7 @@ MainPanel::MainPanel(MageAudioProcessor& p)
     setSize(designWidth, designHeight);
 
     for (juce::Component* c : std::initializer_list<juce::Component*> {
-             &prevPreset, &presetBox, &nextPreset, &savePreset, &deletePreset, &undoButton, &redoButton,
+             &prevPreset, &presetBox, &nextPreset, &savePreset, &deletePreset, &undoButton, &redoButton, &transpose,
              &inMeter, &outMeter, &outMeterTall,
              &frieze, &gain, &bass, &mid, &treble, &presence, &depth, &master,
              &gateThreshold, &gateRelease, &gateOn, &gatePost,
@@ -148,7 +149,7 @@ MainPanel::MainPanel(MageAudioProcessor& p)
 
     // --- MIDI Learn: right-click any of these to map it to a MIDI CC ---
     learnables = {
-        { &gain, "gain" }, { &bass, "bass" }, { &mid, "mid" }, { &treble, "treble" }, { &presence, "presence" },
+        { &transpose, "transpose" }, { &gain, "gain" }, { &bass, "bass" }, { &mid, "mid" }, { &treble, "treble" }, { &presence, "presence" },
         { &depth, "depth" }, { &master, "master" }, { &gateThreshold, "gate" }, { &gateRelease, "gateDecay" },
         { &gateOn, "gateEnabled" }, { &gatePost, "gatePost" }, { &lowCut, "lowCut" }, { &highCut, "highCut" },
         { &octaveMix, "octaveMix" }, { &octaveTone, "octaveTone" }, { &octaveLevel, "octaveLevel" },
@@ -208,6 +209,8 @@ MainPanel::MainPanel(MageAudioProcessor& p)
     };
     undoButton.onClick = [this] { processor.undoManager.undo(); };
     redoButton.onClick = [this] { processor.undoManager.redo(); };
+    transpose.setTooltip("Transpose: shifts your guitar up or down in semitones, like retuning it "
+                         "(click - / +, scroll, or double-click for 0). Not saved in presets.");
 
     // --- Cabinet ---
     loadIR.setColour(juce::TextButton::textColourOffId, pink);
@@ -707,9 +710,9 @@ void MainPanel::paint(juce::Graphics& g)
 
     g.setFont(font(15.0f, true, 0.1f));
     g.setColour(cyan);
-    g.drawText("IN", 1000.0f, 26.0f, 36.0f, 28.0f, juce::Justification::centredRight);
+    g.drawText("IN", 1116.0f, 26.0f, 36.0f, 28.0f, juce::Justification::centredRight);
     g.setColour(pink);
-    g.drawText("OUT", 1262.0f, 26.0f, 50.0f, 28.0f, juce::Justification::centredRight);
+    g.drawText("OUT", 1340.0f, 26.0f, 50.0f, 28.0f, juce::Justification::centredRight);
 
     // ---- Horizon wordmark ----
     // The brush "Mage" wordmark sits on the horizon line; the lines and etchings stop short of it.
@@ -907,8 +910,9 @@ void MainPanel::resized()
     deletePreset.setBounds(i(782, 19, 40, 40));
     undoButton.setBounds(i(850, 19, 40, 40));
     redoButton.setBounds(i(896, 19, 40, 40));
-    inMeter.setBounds(i(1044, 32, 200, 14));
-    outMeter.setBounds(i(1318, 32, 200, 14));
+    transpose.setBounds(i(956, 19, 150, 40));
+    inMeter.setBounds(i(1160, 32, 170, 14));
+    outMeter.setBounds(i(1396, 32, 170, 14));
 
     // Amp
     {

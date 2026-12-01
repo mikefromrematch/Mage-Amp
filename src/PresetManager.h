@@ -29,6 +29,15 @@ public:
     bool deleteUserPreset(const juce::String& name);
     bool isFactory(const juce::String& name) const;
 
+    // Parameters that presets neither save nor change (e.g. the amp's transpose, which
+    // works like the guitar's tuning and shouldn't jump when you switch presets).
+    // Call right after construction, before anything is edited.
+    void excludeFromPresets(const juce::String& paramID)
+    {
+        excluded.addIfNotAlreadyThere(paramID);
+        loadedSnapshot = snapshot();
+    }
+
     static juce::File getUserPresetFolder();       // the amp's folder; ~/Documents/MAGE is its parent
     juce::File getFolder() const;                  // this instance's preset folder
 
@@ -44,5 +53,6 @@ private:
     std::vector<Factory> factory;
     juce::String folderName { "Presets" };
     juce::String loadedSnapshot;
+    juce::StringArray excluded;
 };
 } // namespace mage

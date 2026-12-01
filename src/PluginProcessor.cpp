@@ -16,6 +16,7 @@ struct MageAudioProcessor::Params
         auto get = [&s](const char* id) { auto* v = s.getRawParameterValue(id); jassert(v != nullptr); return v; };
         gain = get("gain"); master = get("master"); bass = get("bass"); mid = get("mid");
         treble = get("treble"); presence = get("presence"); depth = get("depth");
+        transpose = get("transpose");
         gate = get("gate"); gateDecay = get("gateDecay"); gateEnabled = get("gateEnabled"); gatePost = get("gatePost");
         octaveMix = get("octaveMix"); octaveTone = get("octaveTone"); octaveLevel = get("octaveLevel");
         octaveEnabled = get("octaveEnabled");
@@ -48,6 +49,7 @@ struct MageAudioProcessor::Params
         enabled = { octaveEnabled, driveEnabled, shimmerEnabled, phaserEnabled, chorusEnabled,
                     delayEnabled, reverbEnabled, spellEnabled };
     }
+    std::atomic<float>* transpose = nullptr;
     std::atomic<float>* gain, *master, *bass, *mid, *treble, *presence, *depth,
         *gate, *gateDecay, *gateEnabled, *gatePost,
         *octaveMix, *octaveTone, *octaveLevel, *octaveEnabled,
@@ -93,6 +95,7 @@ MageAudioProcessor::MageAudioProcessor()
       presets(state, undoManager)
 {
     p = std::make_unique<Params>(state);
+    presets.excludeFromPresets("transpose");
     midiLearn.loadDefault();
 }
 
@@ -127,6 +130,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout MageAudioProcessor::createLa
     {
         layout.add(std::make_unique<Bool>(juce::ParameterID { id, 1 }, name, initial));
     };
+
+    // Transpose: shifts the guitar before everything else, like retuning it.
+    // Left out of presets on purpose (see the constructor), so changing presets
+    // mid-song never changes your tuning.
+    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID { "transpose", 1 }, "Transpose", -12, 12, 0,
+        juce::AudioParameterIntAttributes().withStringFromValueFunction([](int v, int)
+        {
+            return v == 0 ? juce::String("0 st") : (v > 0 ? "+" : "") + juce::String(v) + " st";
+        })));
 
     // Amplifier
     layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID { "ampChannel", 1 },
@@ -263,6 +275,10 @@ void MageAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock
     oversampler.reset();
     setLatencySamples(juce::roundToInt(oversampler.getLatencyInSamples()));
 
+    transposer.prepare(sampleRate);
+    transposeWet.reset(sampleRate, 0.02);
+    transposeWet.setCurrentAndTargetValue(juce::roundToInt(p->transpose->load()) != 0 ? 1.0f : 0.0f);
+    transposeActive = false;
     gate.prepare(sampleRate);
     octave.prepare(sampleRate);
     drive.prepare(osRate);
@@ -432,6 +448,33 @@ void MageAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
 
     const auto& P = *p;
     updateFilters(false);
+
+    // ---- Transpose (first in the chain, so the gate follows the shifted signal) ----
+    {
+        const int semis = juce::roundToInt(P.transpose->load());
+        transposeWet.setTargetValue(semis != 0 ? 1.0f : 0.0f);
+        if (semis != 0)
+            transposer.setSemitones(static_cast<float>(semis));   // keep the last shift while fading out
+        if (semis != 0 || transposeWet.isSmoothing())
+        {
+            if (!transposeActive)
+            {
+                transposer.engage();
+                transposeActive = true;
+            }
+            for (int i = 0; i < n; ++i)
+            {
+                const float shifted = transposer.process(m[i]);
+                m[i] += (shifted - m[i]) * transposeWet.getNextValue();
+            }
+        }
+        else
+        {
+            transposeActive = false;
+            for (int i = 0; i < n; ++i)
+                transposer.feed(m[i]);
+        }
+    }
 
     const bool fae = P.ampChannel->load() > 0.5f;
     const int board = fae ? 1 : 0;

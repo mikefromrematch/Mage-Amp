@@ -75,6 +75,9 @@ private:
 
     juce::AudioBuffer<float> mono, gateGains;
 
+    mage::dsp::Transposer transposer;               // input transpose (before the gate)
+    juce::SmoothedValue<float> transposeWet;
+    bool transposeActive = false;
     mage::dsp::NoiseGate gate;
     mage::dsp::OctavePedal octave;
     mage::dsp::DrivePedal drive;

@@ -130,7 +130,8 @@ juce::String PresetManager::snapshot() const
     juce::String s;
     for (auto* param : state.processor.getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(param))
-            s << ranged->paramID << '=' << juce::String(ranged->getValue(), 4) << ';';
+            if (!excluded.contains(ranged->paramID))
+                s << ranged->paramID << '=' << juce::String(ranged->getValue(), 4) << ';';
     return s;
 }
 
@@ -143,6 +144,8 @@ void PresetManager::applyValues(const std::function<float(juce::RangedAudioParam
     {
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(param))
         {
+            if (excluded.contains(ranged->paramID))
+                continue;
             const float normalised = ranged->convertTo0to1(valueFor(*ranged));
             ranged->beginChangeGesture();
             ranged->setValueNotifyingHost(normalised);
@@ -208,6 +211,8 @@ bool PresetManager::saveUserPreset(const juce::String& rawName)
     {
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(param))
         {
+            if (excluded.contains(ranged->paramID))
+                continue;
             auto* e = xml.createNewChildElement("Param");
             e->setAttribute("id", ranged->paramID);
             e->setAttribute("value", ranged->convertFrom0to1(ranged->getValue()));

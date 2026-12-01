@@ -61,6 +61,7 @@ private:
                          undoButton { Icon::undo, "Undo" },
                          redoButton { Icon::redo, "Redo" };
     PresetBox presetBox;
+    mage::ui::Stepper transpose;
     mage::ui::LevelMeter inMeter { false, mage::ui::colours::blue, mage::ui::colours::cyan },
                          outMeter { false, mage::ui::colours::violet, mage::ui::colours::pink },
                          outMeterTall { true, mage::ui::colours::violet, mage::ui::colours::pink };

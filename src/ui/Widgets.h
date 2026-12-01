@@ -232,6 +232,33 @@ enum class Logo { mark, wordmark, spellSigil };
 void drawLogo(juce::Graphics&, Logo, juce::Rectangle<float> area);
 float logoAspect(Logo);
 
+// Compact [-  CAPTION / value  +] control bound to an integer parameter. Click the
+// ends (or hold them) to step, scroll to step, double-click to reset. Right-clicks
+// are left to the panel (MIDI Learn menu). Lights up in `accent` when off its default.
+class Stepper final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
+{
+public:
+    Stepper(juce::AudioProcessorValueTreeState&, const juce::String& paramID, const juce::String& caption,
+            juce::Colour accent);
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void mouseDoubleClick(const juce::MouseEvent&) override;
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMove(const juce::MouseEvent&) override  { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override  { repaint(); }
+
+private:
+    void timerCallback() override;
+    void step(int delta);
+    int zoneAt(juce::Point<float>) const;   // -1 minus, +1 plus, 0 middle
+    juce::RangedAudioParameter& param;
+    juce::String caption;
+    juce::Colour accent;
+    std::unique_ptr<juce::ParameterAttachment> attachment;
+    int value = 0, held = 0, repeats = 0;
+};
+
 // Small vector-icon button (no font glyph dependency).
 class IconButton final : public juce::Button
 {

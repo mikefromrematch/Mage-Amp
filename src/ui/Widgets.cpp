@@ -1204,6 +1204,123 @@ void ChannelSwitch::paint(juce::Graphics& g)
 }
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+Stepper::Stepper(juce::AudioProcessorValueTreeState& state, const juce::String& paramID, const juce::String& text,
+                 juce::Colour accentColour)
+    : param(*state.getParameter(paramID)), caption(text), accent(accentColour)
+{
+    attachment = std::make_unique<juce::ParameterAttachment>(param, [this](float v)
+    {
+        value = juce::roundToInt(v);
+        repaint();
+    });
+    attachment->sendInitialUpdate();
+}
+
+int Stepper::zoneAt(juce::Point<float> p) const
+{
+    const float end = (float)getHeight();
+    if (p.x < end) return -1;
+    if (p.x > (float)getWidth() - end) return 1;
+    return 0;
+}
+
+void Stepper::step(int delta)
+{
+    const auto range = param.getNormalisableRange();
+    const int next = juce::jlimit(juce::roundToInt(range.start), juce::roundToInt(range.end), value + delta);
+    if (next != value)
+        attachment->setValueAsCompleteGesture((float)next);
+}
+
+void Stepper::mouseDown(const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+        return;
+    held = zoneAt(e.position);
+    if (held != 0)
+    {
+        step(held);
+        repeats = 0;
+        startTimer(400);   // hold to keep stepping
+    }
+}
+
+void Stepper::mouseUp(const juce::MouseEvent&)
+{
+    held = 0;
+    stopTimer();
+    repaint();
+}
+
+void Stepper::timerCallback()
+{
+    if (held == 0 || !isMouseButtonDown())
+    {
+        stopTimer();
+        return;
+    }
+    step(held);
+    if (++repeats == 1)
+        startTimer(120);
+}
+
+void Stepper::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    if (!e.mods.isPopupMenu() && zoneAt(e.position) == 0)
+        attachment->setValueAsCompleteGesture(param.convertFrom0to1(param.getDefaultValue()));
+}
+
+void Stepper::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+{
+    const float d = std::abs(wheel.deltaY) > std::abs(wheel.deltaX) ? wheel.deltaY : -wheel.deltaX;
+    if (d != 0.0f)
+        step(d > 0.0f ? 1 : -1);
+}
+
+void Stepper::paint(juce::Graphics& g)
+{
+    useThemeOf(*this);
+    const auto& t = currentTheme();
+    auto r = getLocalBounds().toFloat().reduced(1.0f);
+    const bool active = value != juce::roundToInt(param.convertFrom0to1(param.getDefaultValue()));
+    const auto mouse = getMouseXYRelative().toFloat();
+    const int hover = isMouseOver() ? zoneAt(mouse) : 0;
+
+    g.setColour(t.control);
+    g.fillRoundedRectangle(r, 7.0f);
+    g.setColour(active ? accent.withAlpha(0.9f) : blue.withAlpha(isMouseOver() ? 0.9f : 0.5f));
+    g.drawRoundedRectangle(r, 7.0f, active ? 1.4f : 1.1f);
+
+    // - and + ends.
+    const float end = r.getHeight();
+    for (int side : { -1, 1 })
+    {
+        auto zone = side < 0 ? r.withWidth(end) : r.withLeft(r.getRight() - end);
+        if (hover == side || held == side)
+        {
+            g.setColour(t.control.brighter(held == side ? 0.18f : 0.08f));
+            g.fillRoundedRectangle(zone.reduced(2.0f), 6.0f);
+        }
+        const auto c = zone.getCentre();
+        const float s = end * 0.18f;
+        g.setColour(ivory.withAlpha(0.85f));
+        g.drawLine(c.x - s, c.y, c.x + s, c.y, 1.8f);
+        if (side > 0)
+            g.drawLine(c.x, c.y - s, c.x, c.y + s, 1.8f);
+    }
+
+    // Caption over the value.
+    auto mid = r.reduced(end, 0.0f);
+    g.setColour(active ? accent : muted);
+    g.setFont(font(juce::jmax(8.0f, r.getHeight() * 0.22f), true, 0.14f));
+    g.drawText(caption, mid.removeFromTop(r.getHeight() * 0.44f).withTrimmedTop(r.getHeight() * 0.08f),
+               juce::Justification::centredBottom, false);
+    g.setColour(active ? accent : ivory);
+    g.setFont(font(juce::jmax(10.0f, r.getHeight() * 0.36f), true));
+    g.drawText(param.getText(param.getValue(), 0), mid, juce::Justification::centredTop, false);
+}
+
 IconButton::IconButton(Icon i, const juce::String& tip) : juce::Button(tip), icon(i)
 {
     setTooltip(tip);
