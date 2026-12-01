@@ -334,7 +334,8 @@ void MageAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock
     octave.prepare(sampleRate);
     drive.prepare(osRate);
     preamp.prepare(osRate);
-    for (auto* b : { &bass, &middle, &treble, &presence, &depth, &powerHP, &thump, &voiceScoop, &voiceAir, &voiceSub })
+    for (auto* b : { &bass, &middle, &treble, &presence, &depth, &powerHP, &thump, &voiceScoop, &voiceAir, &voiceSub,
+                     &presencePre, &depthPre })
         b->prepare(osRate);
     powerHP.setHighPass(65.0f, 0.7f);
     // Arcane's speaker voicing, on top of the shared cab: a broad low-end thump,
@@ -425,11 +426,21 @@ void MageAudioProcessor::updateFilters(bool force)
     if (changed(lastBass, p->bass->load()))         bass.setLowShelf(110.0f, 0.7f, knobDb(lastBass));
     if (changed(lastMid, p->mid->load()))           middle.setPeak(700.0f, 0.7f, knobDb(lastMid));
     if (changed(lastTreble, p->treble->load()))     treble.setHighShelf(3200.0f, 0.7f, knobDb(lastTreble));
-    if (changed(lastPresence, p->presence->load()))
+    // Arcane PRESENCE goes into the power-stage saturation, so a boost there adds grit
+    // rather than just treble. On top of that it bites harder as MASTER goes up: past
+    // master 4 an extra share (up to +60% at 10) is added after the saturation.
+    // At low master it measures as before; at noon nothing changes at any master.
+    const bool presenceMoved = changed(lastPresence, p->presence->load());
+    const bool masterMoved = changed(lastPresenceMaster, p->master->load());
+    if (presenceMoved || masterMoved)
     {
-        presence.setHighShelf(3800.0f, 0.6f, knobDb(lastPresence, 9.0f));
-        cleanPresence.setHighShelf(4500.0f, 0.6f, knobDb(lastPresence, 8.0f));
+        const float db = knobDb(lastPresence, 9.0f);
+        const float bite = 0.6f * juce::jlimit(0.0f, 1.0f, (lastPresenceMaster - 4.0f) / 6.0f);
+        presencePre.setHighShelf(3800.0f, 0.6f, db);
+        presence.setHighShelf(3800.0f, 0.6f, bite * db);
     }
+    if (presenceMoved)
+        cleanPresence.setHighShelf(4500.0f, 0.6f, knobDb(lastPresence, 8.0f));
     if (changed(lastVoiceGain, p->gain->load()))
     {
         const float over = juce::jmax(0.0f, lastVoiceGain - 5.8f);
@@ -438,7 +449,11 @@ void MageAudioProcessor::updateFilters(bool force)
     }
     if (changed(lastDepth, p->depth->load()))
     {
-        depth.setPeak(100.0f, 0.8f, knobDb(lastDepth, 9.0f));
+        // Arcane DEPTH is driven into the power stage harder than it's heard (130%, with
+        // the extra 30% taken back out afterwards): clean it measures as before, cranked
+        // a depth boost gets squeezed so the low end tightens up.
+        depthPre.setPeak(100.0f, 0.8f, 1.3f * knobDb(lastDepth, 9.0f));
+        depth.setPeak(100.0f, 0.8f, -0.3f * knobDb(lastDepth, 9.0f));
         cleanDepth.setPeak(100.0f, 0.8f, knobDb(lastDepth, 7.0f));
     }
     {
@@ -630,9 +645,10 @@ void MageAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
             x = bass.process(x);
             x = middle.process(x);
             x = treble.process(x);
-            // Power amp: master pushes the output stage into saturation; presence
-            // and depth act like the feedback-loop shelving of a real power amp.
-            x = mage::dsp::tubeClip(powerHP.process(x) * powerDrive.getNextValue() * 1.3f, 0.03f);
+            // Power amp: master pushes the output stage into saturation. Presence and
+            // depth work through it (see updateFilters), so they react to MASTER.
+            x = presencePre.process(depthPre.process(powerHP.process(x)));
+            x = mage::dsp::tubeClip(x * powerDrive.getNextValue() * 1.3f, 0.03f);
             x = powerDC.process(x);
             x = presence.process(x);
             x = depth.process(x);
