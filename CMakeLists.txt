@@ -63,7 +63,9 @@ target_compile_definitions(MAGE PUBLIC
 juce_add_binary_data(MageAssets SOURCES
     assets/mage_mark_ink.png assets/mage_mark_glow.png
     assets/mage_wordmark_ink.png assets/mage_wordmark_glow.png
-    assets/spell_sigil_ink.png assets/spell_sigil_glow.png)
+    assets/spell_sigil_ink.png assets/spell_sigil_glow.png
+    assets/orb_sigil_ink.png assets/orb_sigil_glow.png
+    assets/attuner_sigil_ink.png assets/attuner_sigil_glow.png)
 
 target_link_libraries(MAGE PRIVATE
     MageAssets

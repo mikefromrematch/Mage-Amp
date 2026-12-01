@@ -263,15 +263,15 @@ void Panel::paint(juce::Graphics& g)
     const juce::Rectangle<float> markArea { 24.0f, 20.0f, 44.0f, 44.0f };
     if (shown.state == Reading::State::in)
     {
-        // The mark lights up cyan when a string is in tune.
+        // The fork lights up cyan when a string is in tune.
         Theme lit = t;
         lit.pink = lit.violet = lit.glow = cyan;
         useTheme(lit);
-        drawLogo(g, Logo::mark, markArea);
+        drawLogo(g, Logo::attunerSigil, markArea);
         useTheme(t);
     }
     else
-        drawLogo(g, Logo::mark, markArea);
+        drawLogo(g, Logo::attunerSigil, markArea);
     const auto brandFont = font(21.0f, true, 0.3f);
     const float brandWidth = juce::GlyphArrangement::getStringWidth(brandFont, "MAGE");
     g.setColour(pink);

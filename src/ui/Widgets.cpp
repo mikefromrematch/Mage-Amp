@@ -144,7 +144,19 @@ namespace
                                        juce::ImageCache::getFromMemory(BinaryData::mage_wordmark_glow_png, BinaryData::mage_wordmark_glow_pngSize) };
         static const LogoImages sigil { juce::ImageCache::getFromMemory(BinaryData::spell_sigil_ink_png, BinaryData::spell_sigil_ink_pngSize),
                                         juce::ImageCache::getFromMemory(BinaryData::spell_sigil_glow_png, BinaryData::spell_sigil_glow_pngSize) };
-        return logo == Logo::mark ? mark : logo == Logo::wordmark ? word : sigil;
+        static const LogoImages orb { juce::ImageCache::getFromMemory(BinaryData::orb_sigil_ink_png, BinaryData::orb_sigil_ink_pngSize),
+                                      juce::ImageCache::getFromMemory(BinaryData::orb_sigil_glow_png, BinaryData::orb_sigil_glow_pngSize) };
+        static const LogoImages tuner { juce::ImageCache::getFromMemory(BinaryData::attuner_sigil_ink_png, BinaryData::attuner_sigil_ink_pngSize),
+                                        juce::ImageCache::getFromMemory(BinaryData::attuner_sigil_glow_png, BinaryData::attuner_sigil_glow_pngSize) };
+        switch (logo)
+        {
+            case Logo::mark:         return mark;
+            case Logo::wordmark:     return word;
+            case Logo::spellSigil:   return sigil;
+            case Logo::orbSigil:     return orb;
+            case Logo::attunerSigil: return tuner;
+        }
+        return mark;
     }
 }
 
