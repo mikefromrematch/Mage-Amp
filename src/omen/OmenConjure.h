@@ -149,6 +149,9 @@ inline int conjuredNumber(Type t, Random& rng)
     return 1 + (int)t + numTypes * ((int)(rng.uni() * numOmenWords * numOmenWords) % (numOmenWords * numOmenWords));
 }
 inline bool conjuredFits(int number, Type t) { return number > 0 && (number - 1) % numTypes == (int)t; }
+// Numbers above maxConjured stand for sounds the user saved, worked out from the sound's name.
+constexpr int numOwnNumbers = 200000, maxSoundNumber = maxConjured + numTypes * numOwnNumbers;
+inline int ownNumber(Type t, uint32_t nameHash) { return maxConjured + 1 + (int)t + numTypes * (int)(nameHash % numOwnNumbers); }
 inline std::string conjuredName(int number)
 {
     static constexpr const char* first[numOmenWords] = {

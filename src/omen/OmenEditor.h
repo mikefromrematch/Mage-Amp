@@ -126,6 +126,14 @@ private:
     bool locked = false;
 };
 
+// A menu that is brought up to date just before it opens.
+class FreshBox final : public juce::ComboBox
+{
+public:
+    std::function<void()> onAboutToShow;
+    void showPopup() override { if (onAboutToShow) onAboutToShow(); juce::ComboBox::showPopup(); }
+};
+
 // Everything belonging to one pad. Rebuilt when another pad is selected.
 class PadControls final : public juce::Component
 {
@@ -136,13 +144,17 @@ public:
     std::vector<std::pair<juce::Component*, juce::String>> learnables();
     // Where the waveform goes (arps need a row of their own above it).
     juce::Rectangle<int> waveArea() const;
-    std::function<void()> onLayoutChanged;
+    std::function<void()> onLayoutChanged, onSaveSound, onDeleteSound;
 private:
+    void rebuildSoundList();
     void showType(mage::omen::Type);
     juce::Component& lockable(int which);     // the control a lock belongs to
     OmenAudioProcessor& processor;
     int pad;
-    juce::ComboBox soundBox;
+    FreshBox soundBox;
+    std::vector<juce::String> listedOwn;         // the user's sounds as last listed
+    mage::ui::IconButton saveSound { mage::ui::IconButton::Icon::save, "Save this sound to your list" };
+    mage::ui::IconButton deleteSound { mage::ui::IconButton::Icon::trash, "Delete this sound from your list" };
     mage::ui::ChoicePills type, length;
     mage::ui::Stepper tune, variation;
     std::array<std::unique_ptr<mage::ui::Knob>, mage::omen::numMacros> macros;
@@ -172,12 +184,6 @@ public:
     WaveView& waveView() { return wave; }
 
 private:
-    class PresetBox final : public juce::ComboBox
-    {
-    public:
-        std::function<void()> onAboutToShow;
-        void showPopup() override { if (onAboutToShow) onAboutToShow(); juce::ComboBox::showPopup(); }
-    };
     class BuildButton final : public juce::Component, public juce::SettableTooltipClient
     {
     public:
@@ -193,6 +199,10 @@ private:
 
     void rebuildPresetList();
     void savePresetDialog();
+    void saveSoundDialog(int pad);
+    void deleteSoundDialog(int pad);
+    void askForName(const juce::String& title, const juce::String& question, const juce::String& suggestion,
+                    std::function<void(Panel&, const juce::String&)> onSave);
     void collectLearnables();
     void placeWave();
     void showMidiMenu(juce::Component&, const juce::String& paramID);
@@ -224,14 +234,14 @@ private:
     mage::ui::LevelMeter meter;
     juce::String shownTempo;
 
-    PresetBox presetBox;
+    FreshBox presetBox;
     mage::ui::IconButton prevPreset { mage::ui::IconButton::Icon::previous, "Previous kit" };
     mage::ui::IconButton nextPreset { mage::ui::IconButton::Icon::next, "Next kit" };
     mage::ui::IconButton savePreset { mage::ui::IconButton::Icon::save, "Save all eight pads as a kit" };
     mage::ui::IconButton deletePreset { mage::ui::IconButton::Icon::trash, "Delete your kit" };
     mage::ui::IconButton undo { mage::ui::IconButton::Icon::undo, "Undo" };
     mage::ui::IconButton redo { mage::ui::IconButton::Icon::redo, "Redo" };
-    std::unique_ptr<juce::AlertWindow> saveDialog;
+    std::unique_ptr<juce::AlertWindow> saveDialog;       // kit or sound
     juce::String shownPreset;
     bool shownModified = false;
     std::array<bool, mage::omen::numPads + 2> keyDown {};

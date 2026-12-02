@@ -55,8 +55,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         choice(padID(p, "ArpPattern"), n + "Arp Pattern", { "Up", "Down", "Up & Down", "Skip", "Pedal", "Random" }, first.arpPattern);
         choice(padID(p, "ArpChord"), n + "Arp Chord", chordNames, first.arpChord);
         choice(padID(p, "ArpRate"), n + "Arp Rate", { "1/8", "1/8 T", "1/16", "1/16 T", "1/32" }, first.arpRate);
-        // The name CONJURE gave it (0 = not conjured).
-        layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "Conjured"), 1 }, n + "Conjured", 0, maxConjured, 0,
+        // Where its name comes from: CONJURE or a saved sound (see OmenConjure.h), or 0 for a built-in sound.
+        layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "Conjured"), 1 }, n + "Conjured", 0, maxSoundNumber, 0,
             AudioParameterIntAttributes().withAutomatable(false)));
         // Which built-in sound this pad started from (for its name only).
         layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "Sound"), 1 }, n + "Sound", 0, (int)sounds().size() - 1,
@@ -125,6 +125,8 @@ std::vector<PresetManager::Factory> factoryKits()
 }
 } // namespace mage::omen
 
+static juce::Identifier ownNameProperty(int number) { return "soundName" + juce::String(number); }
+
 OmenAudioProcessor::OmenAudioProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       state(*this, &undoManager, "MAGEOmen", createLayout()),
@@ -135,6 +137,27 @@ OmenAudioProcessor::OmenAudioProcessor()
     presets.excludeFromPresets("key");
     presets.excludeFromPresets("tempo");
     presets.excludeFromPresets("conjure");
+    // Kits bring along the names of the user's own sounds in them.
+    presets.setExtraState({ {}, "SoundNames",
+        [this]() -> std::unique_ptr<juce::XmlElement>
+        {
+            auto xml = std::make_unique<juce::XmlElement>("SoundNames");
+            for (int p = 0; p < numPads; ++p)
+                if (const auto name = ownNameFor(soundNumber(p)); name.isNotEmpty())
+                {
+                    auto* e = xml->createNewChildElement("Sound");
+                    e->setAttribute("number", soundNumber(p));
+                    e->setAttribute("name", name);
+                }
+            return xml;
+        },
+        [this](const juce::XmlElement& xml)
+        {
+            for (auto* e : xml.getChildWithTagNameIterator("Sound"))
+                state.state.setProperty(ownNameProperty(e->getIntAttribute("number")), e->getStringAttribute("name"), nullptr);
+        },
+        {} });
+    rescanOwnSounds();
     conjureRandom.seed((uint32_t)juce::Random::getSystemRandom().nextInt());
 
     const auto raw = [this](const juce::String& id) { auto* p = state.getRawParameterValue(id); jassert(p != nullptr); return p; };
@@ -336,6 +359,127 @@ void OmenAudioProcessor::setPad(const juce::String& action, const std::vector<st
     undoManager.beginNewTransaction();
 }
 
+// ---------------------------------------------------------------------------
+// The user's own sounds. A pad remembers one by its number; the session (or kit) keeps
+// the name that goes with it, so it's still right if the file is deleted.
+static const juce::String ownSoundExtension { ".omensound" };
+
+juce::File OmenAudioProcessor::ownSoundFolder()
+{
+    return mage::PresetManager::getUserPresetFolder().getParentDirectory().getChildFile("Omen Sounds");
+}
+
+juce::String OmenAudioProcessor::cleanSoundName(const juce::String& raw)
+{
+    const auto name = juce::File::createLegalFileName(raw.trim()).trim();
+    for (const auto& s : sounds())
+        if (name.equalsIgnoreCase(s.name))
+            return {};
+    return name;
+}
+
+void OmenAudioProcessor::rescanOwnSounds()
+{
+    own.clear();
+    for (const auto& file : ownSoundFolder().findChildFiles(juce::File::findFiles, false, "*" + ownSoundExtension))
+    {
+        const auto xml = juce::XmlDocument::parse(file);
+        if (xml == nullptr || !xml->hasTagName("MAGEOmenSound"))
+            continue;
+        OwnSound s { file.getFileNameWithoutExtension(), Type::riser, {} };
+        for (const auto& [id, standard] : valuesFor(0, PadSettings {}))
+        {
+            const auto what = id.substring(2);
+            auto* e = xml->getChildByAttribute("id", what);
+            const auto value = e != nullptr ? (float)e->getDoubleAttribute("value", standard) : standard;
+            s.values.push_back({ what, std::isfinite(value) ? value : standard });
+            if (what == "Type")
+                s.type = (Type)juce::jlimit(0, numTypes - 1, juce::roundToInt(s.values.back().second));
+        }
+        own.push_back(std::move(s));
+    }
+    std::sort(own.begin(), own.end(), [](const OwnSound& a, const OwnSound& b)
+              { return a.type != b.type ? a.type < b.type : a.name.compareNatural(b.name) < 0; });
+}
+
+const OmenAudioProcessor::OwnSound* OmenAudioProcessor::findOwnSound(const juce::String& name) const
+{
+    for (const auto& s : own)
+        if (s.name.equalsIgnoreCase(name))
+            return &s;
+    return nullptr;
+}
+
+int OmenAudioProcessor::soundNumber(int pad) const { return juce::roundToInt(padParams[(size_t)pad].conjured->load()); }
+
+juce::String OmenAudioProcessor::ownNameFor(int number) const
+{
+    return number > maxConjured ? state.state.getProperty(ownNameProperty(number)).toString() : juce::String();
+}
+
+const OmenAudioProcessor::OwnSound* OmenAudioProcessor::ownSoundOn(int pad) const
+{
+    const int number = soundNumber(pad);
+    const auto type = (Type)juce::roundToInt(padParams[(size_t)pad].type->load());
+    if (const auto name = ownNameFor(number); name.isNotEmpty() && conjuredFits(number, type))
+        if (const auto* s = findOwnSound(name); s != nullptr && s->type == type)
+            return s;
+    return nullptr;
+}
+
+static int numberFor(const juce::String& name, Type t) { return ownNumber(t, (uint32_t)name.toLowerCase().hashCode()); }
+
+void OmenAudioProcessor::loadOwnSound(int pad, const juce::String& name)
+{
+    const auto* s = findOwnSound(name);
+    if (s == nullptr)
+        return;
+    const int number = numberFor(s->name, s->type);
+    state.state.setProperty(ownNameProperty(number), s->name, nullptr);
+    std::vector<std::pair<juce::String, float>> values;
+    for (const auto& [what, value] : s->values)
+        values.push_back({ "p" + juce::String(pad + 1) + what, value });
+    values.push_back({ padID(pad, "Conjured"), (float)number });
+    setPad("Load sound", values);
+}
+
+bool OmenAudioProcessor::saveOwnSound(int pad, const juce::String& rawName)
+{
+    auto name = cleanSoundName(rawName);
+    if (name.isEmpty())
+        return false;
+    rescanOwnSounds();
+    if (const auto* s = findOwnSound(name))
+        name = s->name;
+
+    const auto settings = readSettings().pads[(size_t)pad];
+    juce::XmlElement xml("MAGEOmenSound");
+    xml.setAttribute("version", 1);
+    for (const auto& [id, value] : valuesFor(0, settings))
+    {
+        auto* e = xml.createNewChildElement("Param");
+        e->setAttribute("id", id.substring(2));
+        e->setAttribute("value", value);
+    }
+    if (!ownSoundFolder().createDirectory() || !xml.writeTo(ownSoundFolder().getChildFile(name + ownSoundExtension)))
+        return false;
+    rescanOwnSounds();
+
+    const int number = numberFor(name, settings.type);
+    state.state.setProperty(ownNameProperty(number), name, nullptr);
+    if (number != soundNumber(pad))
+        setPad("Name sound", { { padID(pad, "Conjured"), (float)number } });
+    return true;
+}
+
+bool OmenAudioProcessor::deleteOwnSound(const juce::String& name)
+{
+    const auto* s = findOwnSound(name);
+    const bool ok = s != nullptr && ownSoundFolder().getChildFile(s->name + ownSoundExtension).deleteFile();
+    rescanOwnSounds();
+    return ok;
+}
+
 Strength OmenAudioProcessor::conjureStrength() const { return (Strength)juce::roundToInt(strengthParam->load()); }
 
 static juce::Identifier lockProperty(int pad) { return "locks" + juce::String(pad + 1); }
@@ -389,8 +533,20 @@ juce::String OmenAudioProcessor::padName(int pad) const
     // Once the type is changed it isn't that sound any more.
     const auto& s = sounds()[(size_t)soundOn(pad)];
     const auto type = (Type)juce::roundToInt(padParams[(size_t)pad].type->load());
-    if (const int n = juce::roundToInt(padParams[(size_t)pad].conjured->load()); conjuredFits(n, type))
-        return conjuredName(n);
+    if (const int n = soundNumber(pad); conjuredFits(n, type))
+    {
+        if (n <= maxConjured)
+            return conjuredName(n);
+        if (const auto name = ownNameFor(n); name.isNotEmpty())
+        {
+            bool edited = false;
+            if (const auto* saved = ownSoundOn(pad))
+                for (const auto& [what, value] : saved->values)
+                    if (auto* p = state.getParameter("p" + juce::String(pad + 1) + what))
+                        edited = edited || std::abs(p->getValue() - p->convertTo0to1(value)) > 0.002f;
+            return name + (edited ? " *" : "");
+        }
+    }
     if (type != s.settings.type)
         return juce::String("New ") + typeName(type);
     return s.name + juce::String(soundEdited(pad) ? " *" : "");

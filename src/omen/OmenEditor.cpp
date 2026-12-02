@@ -575,6 +575,8 @@ void LockButton::paint(juce::Graphics& g)
 }
 
 // ===========================================================================
+static constexpr int firstOwnItem = 1000;        // menu IDs: built-in sounds from 1, the user's from here
+
 PadControls::PadControls(OmenAudioProcessor& p, int index)
     : processor(p), pad(index),
       type(p.state, padID(index, "Type"), arcaneTheme().cyan),
@@ -590,7 +592,7 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
       subLength(p.state, padID(index, "SubLength"), "SUB LENGTH")
 {
     for (juce::Component* c : std::initializer_list<juce::Component*> {
-             &soundBox, &type, &length, &tune, &variation, &drive, &filter, &space, &width, &level, &sub, &subLength })
+             &soundBox, &saveSound, &deleteSound, &type, &length, &tune, &variation, &drive, &filter, &space, &width, &level, &sub, &subLength })
         addAndMakeVisible(c);
     for (int m = 0; m < numMacros; ++m)
     {
@@ -599,21 +601,20 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
     }
 
     soundBox.setJustificationType(juce::Justification::centred);
-    soundBox.setTooltip("Put one of the built-in sounds on this pad");
-    for (int t = 0; t < numTypes; ++t)
-    {
-        juce::PopupMenu menu;
-        for (size_t i = 0; i < sounds().size(); ++i)
-            if ((int)sounds()[i].settings.type == t)
-                menu.addItem((int)i + 1, sounds()[i].name);
-        soundBox.getRootMenu()->addSubMenu(juce::String(typeName((Type)t)) + "s", menu);
-    }
+    soundBox.setTooltip("Put a built-in sound or one of yours on this pad");
+    soundBox.onAboutToShow = [this] { processor.rescanOwnSounds(); rebuildSoundList(); };
     soundBox.onChange = [this]
     {
-        if (const int id = soundBox.getSelectedId(); id > 0)
+        const int id = soundBox.getSelectedId(), mine = id - firstOwnItem;
+        if (juce::isPositiveAndBelow(mine, (int)listedOwn.size()))
+            processor.loadOwnSound(pad, listedOwn[(size_t)mine]);
+        else if (id > 0)
             processor.loadSound(pad, id - 1);
         shownName.clear();
     };
+    saveSound.onClick = [this] { if (onSaveSound) onSaveSound(); };
+    deleteSound.onClick = [this] { if (onDeleteSound) onDeleteSound(); };
+    rebuildSoundList();
     type.setTooltip("What kind of sound this pad makes");
     length.setTooltip("Locked to the tempo. Riser: time to the peak. Drop: time to land. "
                       "Arp: how long it builds. "
@@ -652,6 +653,34 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
         typeWatcher->sendInitialUpdate();
     }
     refresh();
+}
+
+void PadControls::rebuildSoundList()
+{
+    soundBox.clear(juce::dontSendNotification);
+    shownName.clear();
+    auto* root = soundBox.getRootMenu();
+    for (int t = 0; t < numTypes; ++t)
+    {
+        juce::PopupMenu menu;
+        for (size_t i = 0; i < sounds().size(); ++i)
+            if ((int)sounds()[i].settings.type == t)
+                menu.addItem((int)i + 1, sounds()[i].name);
+        root->addSubMenu(juce::String(typeName((Type)t)) + "s", menu);
+    }
+    listedOwn.clear();
+    juce::PopupMenu mine;
+    const auto& own = processor.ownSounds();
+    for (size_t i = 0; i < own.size(); ++i)
+    {
+        if (i == 0 || own[i].type != own[i - 1].type)
+            mine.addSectionHeader(juce::String(typeName(own[i].type)).toUpperCase() + "S");
+        mine.addItem(firstOwnItem + (int)i, own[i].name);
+        listedOwn.push_back(own[i].name);
+    }
+    root->addSeparator();
+    root->addSubMenu("Your sounds", mine, !own.empty());
+    refresh();                                   // clearing the list cleared the name too
 }
 
 juce::Component& PadControls::lockable(int which)
@@ -704,8 +733,10 @@ void PadControls::resized()
 {
     if (getWidth() == 0)
         return;
-    soundBox.setBounds(20, 18, 208, 36);
-    type.setBounds(242, 20, getWidth() - 242 - 20, 32);
+    soundBox.setBounds(20, 18, 190, 36);
+    saveSound.setBounds(214, 18, 36, 36);
+    deleteSound.setBounds(254, 18, 36, 36);
+    type.setBounds(300, 20, getWidth() - 300 - 20, 32);
     length.setBounds(20, 68, 424, 30);
     variation.setBounds(getWidth() - 20 - 126, 64, 126, 38);
     tune.setBounds(getWidth() - 20 - 126 - 10 - 126, 64, 126, 38);
@@ -745,6 +776,7 @@ void PadControls::refresh()
     const auto locked = processor.locksFor(pad);
     for (int i = 0; i < numLocks; ++i)
         locks[(size_t)i].setLocked(mage::omen::isLocked(locked, i));
+    deleteSound.setEnabled(processor.ownSoundOn(pad) != nullptr);
     const auto name = processor.padName(pad);
     if (name != shownName && !soundBox.isPopupActive())
     {
@@ -890,6 +922,8 @@ void Panel::selectPad(int pad)
     controls->setBounds(controlArea());
     controls->toBack();
     controls->onLayoutChanged = [this] { placeWave(); };
+    controls->onSaveSound = [this, pad] { saveSoundDialog(pad); };
+    controls->onDeleteSound = [this, pad] { deleteSoundDialog(pad); };
     placeWave();
     wave.setPad(pad);
     collectLearnables();
@@ -1109,25 +1143,79 @@ void Panel::rebuildPresetList()
     presetBox.setSelectedId(pm.getCurrentIndex() + 1, juce::dontSendNotification);
 }
 
-void Panel::savePresetDialog()
+void Panel::askForName(const juce::String& title, const juce::String& question, const juce::String& suggestion,
+                       std::function<void(Panel&, const juce::String&)> onSave)
 {
-    const auto current = processor.presets.getCurrentName();
-    saveDialog = std::make_unique<juce::AlertWindow>("Save Kit", "Name your kit:", juce::MessageBoxIconType::NoIcon, this);
+    saveDialog = std::make_unique<juce::AlertWindow>(title, question, juce::MessageBoxIconType::NoIcon, this);
     saveDialog->setLookAndFeel(&getLookAndFeel());
-    saveDialog->addTextEditor("name", processor.presets.isFactory(current) ? current + " (edit)" : current);
+    saveDialog->addTextEditor("name", suggestion);
     saveDialog->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
     saveDialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
     saveDialog->enterModalState(true, juce::ModalCallbackFunction::create(
-        [safe = juce::Component::SafePointer<Panel>(this)](int result)
+        [safe = juce::Component::SafePointer<Panel>(this), save = std::move(onSave)](int result)
         {
             if (safe == nullptr || safe->saveDialog == nullptr)
                 return;
             const auto name = safe->saveDialog->getTextEditorContents("name");
-            if (result == 1 && !safe->processor.presets.saveUserPreset(name))
-                juce::AlertWindow::showAsync(juce::MessageBoxOptions::makeOptionsOk(juce::MessageBoxIconType::WarningIcon,
-                    "Couldn't save the kit", "Choose a name that isn't empty and isn't a built-in kit's name."), nullptr);
+            if (result == 1)
+                save(*safe, name);
             juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->saveDialog.reset(); });
         }), false);
+}
+
+void Panel::savePresetDialog()
+{
+    const auto current = processor.presets.getCurrentName();
+    askForName("Save Kit", "Name your kit:", processor.presets.isFactory(current) ? current + " (edit)" : current,
+        [](Panel& panel, const juce::String& name)
+        {
+            if (!panel.processor.presets.saveUserPreset(name))
+                juce::AlertWindow::showAsync(juce::MessageBoxOptions::makeOptionsOk(juce::MessageBoxIconType::WarningIcon,
+                    "Couldn't save the kit", "Choose a name that isn't empty and isn't a built-in kit's name."), nullptr);
+        });
+}
+
+void Panel::saveSoundDialog(int pad)
+{
+    auto suggestion = processor.padName(pad).upToLastOccurrenceOf(" *", false, false);
+    if (OmenAudioProcessor::cleanSoundName(suggestion).isEmpty())
+        suggestion << " (edit)";                // a built-in sound's name
+    askForName("Save Sound", "Name your sound:", suggestion, [pad](Panel& panel, const juce::String& typed)
+    {
+        const auto save = [safe = juce::Component::SafePointer<Panel>(&panel), pad, typed]
+        {
+            if (safe != nullptr && !safe->processor.saveOwnSound(pad, typed))
+                juce::AlertWindow::showAsync(juce::MessageBoxOptions::makeOptionsOk(juce::MessageBoxIconType::WarningIcon,
+                    "Couldn't save the sound", "Choose a name that isn't empty and isn't a built-in sound's name."), nullptr);
+        };
+        // Saving over the pad's own sound is an update. Anything else with that name gets a warning.
+        auto& p = panel.processor;
+        p.rescanOwnSounds();
+        const auto* existing = p.findOwnSound(OmenAudioProcessor::cleanSoundName(typed));
+        if (existing == nullptr || existing == p.ownSoundOn(pad))
+        {
+            save();
+            return;
+        }
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions::makeOptionsOkCancel(juce::MessageBoxIconType::QuestionIcon,
+            "Replace sound", "You already have a sound called \"" + existing->name + "\". Replace it?", "Replace", "Cancel", &panel),
+            [save](int result) { if (result == 1) save(); });
+    });
+}
+
+void Panel::deleteSoundDialog(int pad)
+{
+    const auto* sound = processor.ownSoundOn(pad);
+    if (sound == nullptr)
+        return;
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions::makeOptionsOkCancel(juce::MessageBoxIconType::QuestionIcon,
+        "Delete sound", "Delete \"" + sound->name + "\" from your list? This cannot be undone. Pads and kits that use it keep it.",
+        "Delete", "Cancel", this),
+        [safe = juce::Component::SafePointer<Panel>(this), name = sound->name](int result)
+        {
+            if (safe != nullptr && result == 1)
+                safe->processor.deleteOwnSound(name);
+        });
 }
 
 // ---------------------------------------------------------------------------

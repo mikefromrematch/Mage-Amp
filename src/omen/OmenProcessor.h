@@ -58,6 +58,22 @@ public:
 
     // Puts one of the built-in sounds on a pad (one undo step).
     void loadSound(int pad, int sound);
+    // The user's own sounds: XML files in ~/Documents/MAGE/Omen Sounds, sorted by type and name.
+    struct OwnSound
+    {
+        juce::String name;
+        mage::omen::Type type;
+        std::vector<std::pair<juce::String, float>> values;     // by parameter, without the "p1" part
+    };
+    const std::vector<OwnSound>& ownSounds() const { return own; }
+    void rescanOwnSounds();
+    const OwnSound* findOwnSound(const juce::String& name) const;       // ignores upper and lower case
+    const OwnSound* ownSoundOn(int pad) const;                          // null if the pad has something else, or it was deleted
+    void loadOwnSound(int pad, const juce::String& name);               // one undo step
+    bool saveOwnSound(int pad, const juce::String& name);               // replaces one with the same name
+    bool deleteOwnSound(const juce::String& name);                      // pads using it keep their sound
+    static juce::String cleanSoundName(const juce::String&);            // as it will be saved; empty if it can't be used
+    static juce::File ownSoundFolder();
     // CONJURE: a new version of the pad's sound (one undo step), then plays it.
     void conjurePad(int pad);
     mage::omen::Strength conjureStrength() const;
@@ -86,6 +102,8 @@ public:
     std::atomic<float> buildProgress { -1.0f };
 
 private:
+    int soundNumber(int pad) const;
+    juce::String ownNameFor(int number) const;
     void setPad(const juce::String& action, const std::vector<std::pair<juce::String, float>>& values);
 
     struct PadParams
@@ -104,6 +122,7 @@ private:
     std::atomic<double> bpm { 120.0 }, beatsPerBar { 4.0 };
     bool wasPlaying = false;
     mage::omen::Random conjureRandom;
+    std::vector<OwnSound> own;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OmenAudioProcessor)
 };

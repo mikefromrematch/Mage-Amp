@@ -32,6 +32,8 @@ instrument track.
 - **CONJURE** makes a new version of the selected pad's sound, names it and plays it. SUBTLE, BOLD or WILD sets how far it
   strays. Type, length and tune stay, and so does anything with its padlock closed. LEVEL is matched to the built-in
   sounds unless it's locked. Each conjure is one undo step. Locks are saved with the session, not in kits.
+- The disk button next to a pad's sound saves it to **Your sounds** in the sound list (`~/Documents/MAGE/Omen Sounds`).
+  Deleting a saved sound doesn't change the pads, kits or sessions that use it.
 - Everything pitched follows KEY. Kits (`~/Documents/MAGE/Omen Kits`) don't change KEY or TEMPO.
 - Drag a WAV straight to a DAW track; renders are kept in `~/Documents/MAGE/Omen Renders`.
 - In the standalone app, keys 1-8 play the pads, Space is Build & Hit and Esc stops.
