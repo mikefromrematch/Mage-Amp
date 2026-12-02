@@ -228,7 +228,7 @@ public:
 };
 
 // The brush mark and wordmark, tinted with the theme's gradient at paint time.
-enum class Logo { mark, wordmark, spellSigil };
+enum class Logo { mark, wordmark, spellSigil, orbSigil, attunerSigil };
 void drawLogo(juce::Graphics&, Logo, juce::Rectangle<float> area);
 float logoAspect(Logo);
 

@@ -83,18 +83,8 @@ void Panel::paint(juce::Graphics& g)
     g.setColour(t.divider);
     g.fillRect(128.0f, 38.0f, 1.0f, 36.0f);
 
-    // A small orb, then the name.
-    const auto orb = juce::Rectangle<float>(36.0f, 36.0f).withCentre({ 162.0f, 56.0f });
-    g.setColour(violet.withAlpha(0.3f));
-    g.fillEllipse(orb.expanded(5.0f));
-    juce::ColourGradient body(cyan, orb.getCentreX(), orb.getY(), violet, orb.getCentreX(), orb.getBottom(), false);
-    body.addColour(0.55, pink.withAlpha(0.8f));
-    g.setGradientFill(body);
-    g.fillEllipse(orb);
-    g.setColour(ivory.withAlpha(0.45f));
-    g.fillEllipse(orb.getX() + 8.0f, orb.getY() + 6.0f, 10.0f, 7.0f);
-    g.setColour(ivory.withAlpha(0.6f));
-    g.drawEllipse(orb, 1.0f);
+    // The Orb's brush symbol (as on the app icon), then the name.
+    drawLogo(g, Logo::orbSigil, { 136.0f, 30.0f, 54.0f, 52.0f });
     g.setColour(ivory);
     g.setFont(font(22.0f, true, 0.3f));
     g.drawText("ORB", juce::Rectangle<float>(192.0f, 30.0f, 120.0f, 30.0f), juce::Justification::centredLeft, false);

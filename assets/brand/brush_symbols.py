@@ -209,8 +209,31 @@ def attuner(path):
     return k.finish(path)
 
 
+def in_app_logo(light_png, out_dir, name, size=460):
+    """The pair the plugins draw with (see drawLogo): white ink with alpha, which the
+    UI tints with the theme gradient, and a soft glow of the same size."""
+    im = Image.open(light_png).convert('RGBA')
+    im.thumbnail((size, size), Image.LANCZOS)
+    alpha = im.getchannel('A')
+    white = Image.new('RGBA', im.size, (255, 255, 255, 0))
+    ink = white.copy()
+    ink.putalpha(alpha)
+    ink.save(out_dir / f'{name}_ink.png', optimize=True)
+    pad = int(size * 0.06)   # room for the glow to spread
+    big = Image.new('L', (im.width + 2 * pad, im.height + 2 * pad), 0)
+    big.paste(alpha, (pad, pad))
+    soft = big.filter(ImageFilter.GaussianBlur(size * 0.022)).point(lambda v: min(255, int(v * 1.8)))
+    soft = soft.crop((pad, pad, pad + im.width, pad + im.height))
+    glow = white.copy()
+    glow.putalpha(soft)
+    glow.save(out_dir / f'{name}_glow.png', optimize=True)
+
+
 if __name__ == '__main__':
-    out = Path(sys.argv[1]) / 'assets' / 'brand'
+    root = Path(sys.argv[1])
+    out = root / 'assets' / 'brand'
     orb(out / 'orb_brush_light.png')
     attuner(out / 'attuner_brush_light.png')
+    in_app_logo(out / 'orb_brush_light.png', root / 'assets', 'orb_sigil')
+    in_app_logo(out / 'attuner_brush_light.png', root / 'assets', 'attuner_sigil')
     print('ok')
