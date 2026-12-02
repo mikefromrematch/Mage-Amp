@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <vector>
 
-// MAGE Omen's sound engine: risers, drops, impacts and atmospheres, all synthesised.
+// MAGE Omen's sound engine: risers, drops, impacts, atmospheres and arps, all synthesised.
 //
 // Engine is a plain object with no plugin or UI in it. The plugin runs one on the audio
 // thread; the waveform preview and the WAV export run their own copy with the same
@@ -14,8 +14,19 @@
 namespace mage::omen
 {
 constexpr int numPads = 8, numMacros = 6, numHits = 2;
-enum class Type { riser, drop, impact, atmosphere };
-constexpr int numTypes = 4;
+enum class Type { riser, drop, impact, atmosphere, arp };   // saved by number: only add at the end
+constexpr int numTypes = 5;
+
+// Arp choices (also saved by number).
+enum class ArpSynth { saws, pulse, glass, acid };
+enum class ArpPattern { up, down, upDown, skip, pedal, random };
+constexpr int arpStepsPerBeat[] = { 2, 3, 4, 6, 8 };          // 1/8, 1/8T, 1/16, 1/16T, 1/32
+struct Chord { const char* name; int size; int notes[4]; };
+constexpr Chord chords[] = { { "Minor", 3, { 0, 3, 7, 0 } },      { "Major", 3, { 0, 4, 7, 0 } },
+                             { "Minor 7", 4, { 0, 3, 7, 10 } },   { "Sus 2", 3, { 0, 2, 7, 0 } },
+                             { "Fifths", 2, { 0, 7, 0, 0 } },     { "Phrygian", 4, { 0, 1, 5, 7 } },
+                             { "Diminished", 4, { 0, 3, 6, 9 } } };
+constexpr int numChords = (int)(sizeof(chords) / sizeof(chords[0]));
 
 struct PadSettings
 {
@@ -29,6 +40,9 @@ struct PadSettings
     float space = 0.2f;          // 0..1 reverb send
     float width = 1.0f;          // 0 mono .. 2
     float levelDb = 0.0f;
+    float sub = 0.0f;            // drops and impacts: clean sub layer, 0 = off
+    float subSeconds = 1.5f;     // how long it lasts after the hit or landing
+    int arpSynth = 0, arpPattern = 0, arpChord = 0, arpRate = 2;
 };
 
 struct Settings
@@ -127,15 +141,27 @@ struct OnePole
     double hp(double x) { return x - lp(x); }
 };
 
-struct Pink   // Paul Kellet's filter, roughly unit level
+struct Pink   // Paul Kellet's filter, roughly unit level, moved to suit the sample rate
 {
-    double b0 = 0, b1 = 0, b2 = 0;
+    double p[3] { 0.99765, 0.96300, 0.57000 }, g[3] { 0.0990460, 0.2965164, 1.0526913 }, z[3] {};
+    void prepare(double sr)
+    {
+        const Pink at44;
+        for (int i = 0; i < 3; ++i)
+        {
+            p[i] = std::pow(at44.p[i], 44100.0 / sr);
+            g[i] = at44.g[i] * (1.0 - p[i]) / (1.0 - at44.p[i]);
+        }
+    }
     double tick(double w)
     {
-        b0 = 0.99765 * b0 + w * 0.0990460;
-        b1 = 0.96300 * b1 + w * 0.2965164;
-        b2 = 0.57000 * b2 + w * 1.0526913;
-        return (b0 + b1 + b2 + w * 0.1848) * 0.3;
+        double sum = w * 0.1848;
+        for (int i = 0; i < 3; ++i)
+        {
+            z[i] = p[i] * z[i] + w * g[i];
+            sum += z[i];
+        }
+        return sum * 0.3;
     }
 };
 
@@ -198,6 +224,11 @@ public:
     double progress() const { return lenBeats > 0.0 ? clamp01(pos / lenBeats) : 0.0; }
     double loudness() const { return on ? level : 0.0; }
 
+    // Two subs on the same note can cancel each other out, so the engine lets one
+    // through at a time (see Engine::renderChunk).
+    double subStrength() const { return on ? subEnv * subAmt * gain * fade : 0.0; }
+    void letSubThrough(bool yes) { subOpen = yes; }
+
     void start(int padIdx, const PadSettings& p, int key, double velocity, double sampleRate, const Transport& t, bool timed)
     {
         *this = Voice();
@@ -217,6 +248,10 @@ public:
         driveAmt = p.drive;
         cutoff = p.filterHz;
         send = p.space;
+        subAmt = p.sub;
+        subSeconds = p.subSeconds;
+        subGlide = 1.0 - std::exp(-1.0 / (0.012 * sr));
+        for (auto& f : pink) f.prepare(sr);
         for (auto& f : sideHp) f.set(130.0, sr);
         for (auto& w : wander) w.start(rng);
         setUp();
@@ -234,6 +269,7 @@ public:
     // Adds n samples to the dry pair and to the reverb send.
     void render(float* L, float* R, float* sendL, float* sendR, int n, const PadSettings& p, int key, const Transport& t)
     {
+        now = &p;
         const double inc = t.bpm / (60.0 * sr);
         for (int i = 0; i < n && on; ++i)
         {
@@ -249,6 +285,7 @@ public:
                 case Type::drop:       drop(l, r, inc); break;
                 case Type::impact:     impact(l, r); break;
                 case Type::atmosphere: atmosphere(l, r); break;
+                case Type::arp:        arp(l, r, t); break;
             }
             pos += inc;
             time += 1.0 / sr;
@@ -268,7 +305,7 @@ public:
             }
             const double mid = 0.5 * (l + r);
             const double side = sideHp[0].hp(0.5 * (l - r)) * width;   // lows stay in the middle
-            double g = gain * fade;
+            double g = gain * fade * swell;
             if (fadeStep > 0.0)
             {
                 fade -= fadeStep;
@@ -276,9 +313,11 @@ public:
             }
             l = (mid + side) * g;
             r = (mid - side) * g;
+            subGate += subGlide * ((subOpen ? 1.0 : 0.0) - subGate);
+            const double low = subSine * subEnv * subAmt * subGate * g;      // skips drive, filter, width and reverb
             level += 0.002 * (std::max(std::abs(l), std::abs(r)) - level);
-            L[i] += (float)l;
-            R[i] += (float)r;
+            L[i] += (float)(l + low);
+            R[i] += (float)(r + low);
             sendL[i] += (float)(l * send);
             sendR[i] += (float)(r * send);
         }
@@ -296,6 +335,7 @@ private:
             case Type::riser:  return 0.50;
             case Type::drop:   return 0.50;
             case Type::impact: return 0.60;
+            case Type::arp:    return 0.50;
             case Type::atmosphere: break;
         }
         return 0.36;
@@ -361,6 +401,8 @@ private:
         smooth(driveAmt, p.drive, jump);
         smooth(cutoff, p.filterHz, jump);
         smooth(send, p.space, jump);
+        smooth(subAmt, p.sub, jump);
+        subSeconds = p.subSeconds;
         filterOn = cutoff < 19900.0;
         if (filterOn)
             for (auto& f : tone) f.set(cutoff, 0.75, sr);
@@ -372,6 +414,7 @@ private:
             case Type::drop:       controlDrop(); break;
             case Type::impact:     controlImpact(); break;
             case Type::atmosphere: controlAtmosphere(p, t, dt); break;
+            case Type::arp:        controlArp(p); break;
         }
     }
 
@@ -460,6 +503,13 @@ private:
         r *= g * 0.95;
     }
 
+    // Holds, then eases to nothing over the sub's length.
+    double subFade(double seconds) const
+    {
+        const double x = 1.0 - seconds / std::max(0.05, subSeconds);
+        return x <= 0.0 ? 0.0 : x * std::sqrt(x);
+    }
+
     // ---- Drop: HEIGHT, CURVE, GRIT, PUNCH, TAIL, RUMBLE ----
     void controlDrop()
     {
@@ -482,13 +532,20 @@ private:
         const double g = 1.0 + m[2] * 9.0;
         double sub = std::tanh(s * g) / std::tanh(g) * mix(1.0, 0.78, m[2]) + 0.22 * m[2] * std::sin(2.0 * twoPi * phase);
 
+        const double reach = std::min(1.0, 110.0 / hz);      // the sub comes in as the fall gets low
         double loud = std::min(1.0, time / 0.002);
         if (pos >= lenBeats)
         {
             const double t60 = 0.12 * std::pow(2.0, m[4] * 5.5);          // 0.12 .. 5.4 s
             tailAmp *= std::exp(-6.9 / (t60 * sr));
-            if (tailAmp < 3.0e-5) on = false;
+            // The sub holds the landing note for its own length.
+            subEnv = subFade(landed) * reach;
+            landed += 1.0 / sr;
+            if (tailAmp < 3.0e-5 && (subAmt < 0.001 || subEnv <= 0.0)) on = false;
         }
+        else
+            subEnv = std::min(1.0, time / 0.004) * reach;
+        subSine = s * 0.8;      // same sine as the drop itself, so the two always add up
         loud *= tailAmp;
 
         filt[0].tick(noise()); filt[1].tick(noise());
@@ -522,7 +579,10 @@ private:
         phase += f / sr;
         if (phase >= 1.0) phase -= 1.0;
         const double bodyTau = mix(0.07, 0.24, m[4]) + 0.35 * tau;
-        double s = std::tanh(1.7 * std::sin(twoPi * phase)) * std::exp(-time / bodyTau) * m[0] * 0.85;
+        const double body = std::sin(twoPi * phase);
+        subSine = body * 0.7;
+        subEnv = std::min(1.0, time / 0.004) * subFade(time);
+        double s = std::tanh(1.7 * body) * std::exp(-time / bodyTau) * m[0] * 0.85;
 
         filt[0].tick(noise()); filt[1].tick(noise());
         const double boom = m[0] * 1.5 * std::exp(-time / (0.06 + tau * 0.9));
@@ -571,7 +631,7 @@ private:
         }
         l *= attack;
         r *= attack;
-        if (time > 0.5 + tailSeconds * 1.6 && fadeStep <= 0.0)
+        if (time > 0.5 + tailSeconds * 1.6 && (subAmt < 0.001 || subEnv <= 0.0) && fadeStep <= 0.0)
             fadeStep = 1.0 / (0.1 * sr);
     }
 
@@ -584,11 +644,11 @@ private:
         const double depth = 0.15 + 0.85 * m[4];
         const double dark = std::pow(2.0, -4.2 * m[5]);
 
-        static constexpr double notes[maxSaws] = { 0, 0, 12, 7, 0, 12, 12, 19, 24, 12 };   // 0-5 drone, 6-9 choir
+        static constexpr double semitones[maxSaws] = { 0, 0, 12, 7, 0, 12, 12, 19, 24, 12 };   // 0-5 drone, 6-9 choir
         for (int i = 0; i < maxSaws; ++i)
         {
             const double cents = i < 6 ? detune[i] * 9.0 : detune[i] * 11.0 + 10.0 * std::sin(twoPi * (4.6 + 0.3 * i) * time) * 0.8;
-            sawInc[i] = noteHz(36 + root + notes[i]) * std::pow(2.0, cents / 1200.0) / sr;
+            sawInc[i] = noteHz(36 + root + semitones[i]) * std::pow(2.0, cents / 1200.0) / sr;
         }
         for (int c = 0; c < 2; ++c)
         {
@@ -673,7 +733,153 @@ private:
         r *= env;
     }
 
+    // ---- Arp: BUILD, BRIGHT, CLIMB, SPEED UP, PLUCK, SPREAD ----
+    static constexpr int maxNotes = 12, ticksPerBeat = 96;
+    struct Note
+    {
+        bool on = false;
+        double phase[3] {}, inc[3] {}, time = 0.0, length = 0.1, tau = 0.1, env = 0.0, velocity = 1.0, hz = 100.0, gl = 0.7, gr = 0.7;
+        Saw saw[3];
+        Svf f[2];
+    };
+
+    void startNote(const PadSettings& p, double stepSeconds)
+    {
+        const double at = clamp01((double)nextTick / (lenBeats * ticksPerBeat));
+        const auto& chord = chords[(size_t)std::min(std::max(p.arpChord, 0), numChords - 1)];
+        const int span = chord.size * 2 + 1;      // two octaves and the top note
+        const int k = stepCount;
+        int d = 0;
+        switch ((ArpPattern)p.arpPattern)
+        {
+            case ArpPattern::up:     d = k % span; break;
+            case ArpPattern::down:   d = span - 1 - k % span; break;
+            case ArpPattern::upDown: { const int c = 2 * (span - 1), q = k % c; d = q < span ? q : c - q; break; }
+            case ArpPattern::skip:   { const int q = k % (2 * (span - 2)); d = q / 2 + (q & 1) * 2; break; }
+            case ArpPattern::pedal:  d = (k & 1) ? 1 + (k / 2) % (span - 1) : 0; break;
+            case ArpPattern::random: d = (int)(rng.uni() * span) % span; break;
+        }
+        // CLIMB walks the whole figure up the chord, as far as three octaves by the end.
+        d += (int)std::floor(m[2] * 3.0 * chord.size * at + 1.0e-6);
+        const double hz = noteHz(48 + root + chord.notes[d % chord.size] + 12 * (d / chord.size));
+
+        auto& n = notes[(size_t)noteIndex];
+        noteIndex = (noteIndex + 1) % maxNotes;
+        n = Note();
+        n.on = true;
+        n.hz = hz;
+        n.velocity = nextTick % ticksPerBeat == 0 ? 1.0 : 0.8;
+        n.length = stepSeconds * 0.92;
+        const bool glass = (ArpSynth)p.arpSynth == ArpSynth::glass;
+        n.tau = std::max(0.02, stepSeconds * 2.5 * std::pow(0.10, m[4])) * (glass ? 2.5 : 1.0);
+        if (glass) n.length = 1.0e9;              // rings on
+        const double pan = (stepCount & 1 ? 1.0 : -1.0) * m[5] * 0.75;
+        n.gl = std::cos((pan + 1.0) * pi * 0.25);
+        n.gr = std::sin((pan + 1.0) * pi * 0.25);
+        static constexpr double side[3] = { 0.0, -1.0, 1.0 };
+        for (int i = 0; i < 3; ++i)
+        {
+            n.inc[i] = hz * std::pow(2.0, side[i] * (4.0 + 20.0 * m[5]) / 1200.0) / sr;
+            n.saw[i].phase = 0.27 * i;
+        }
+        ++stepCount;
+    }
+
+    void controlArp(const PadSettings& p)
+    {
+        const double at = progress(), open = mix(1.0, at, m[0]);
+        const auto synth = (ArpSynth)p.arpSynth;
+        for (auto& n : notes)
+        {
+            if (!n.on) continue;
+            const double snap = std::exp(-n.time / std::max(0.03, n.tau * 0.8));
+            const double top = 260.0 * std::pow(2.0, 5.6 * m[1] * open);
+            const double fc = synth == ArpSynth::acid ? top * 0.45 * std::pow(2.0, 2.8 * snap)
+                                                      : std::max(n.hz * 0.8, top) * std::pow(2.0, 1.2 * snap);
+            n.f[0].set(std::min(fc, 18000.0), synth == ArpSynth::acid ? 6.0 : 0.9, sr);
+            n.f[1].set(std::min(fc, 18000.0), synth == ArpSynth::acid ? 1.0 : 0.6, sr);
+        }
+    }
+
+    void arp(double& l, double& r, const Transport& t)
+    {
+        const auto& p = *now;
+        const double end = lenBeats * ticksPerBeat;
+        if (pos * ticksPerBeat >= nextTick - 1.0e-6 && nextTick < end - 1.0e-6)
+        {
+            // SPEED UP doubles the rate part way through, and again nearer the peak. Each
+            // step splits exactly in two, so the notes never leave the grid.
+            int perBeat = arpStepsPerBeat[(size_t)std::min(std::max(p.arpRate, 0), 4)];
+            const double at = nextTick / end, a = m[3];
+            if (a > 0.02 && at >= 1.0 - 0.6 * a && perBeat <= 8) perBeat *= 2;
+            if (a > 0.40 && at >= 1.0 - 0.3 * a && perBeat <= 8) perBeat *= 2;
+            const int ticks = ticksPerBeat / perBeat;
+            startNote(p, ticks / (double)ticksPerBeat * 60.0 / t.bpm);
+            controlArp(p);
+            nextTick += ticks;
+        }
+        if (pos >= lenBeats - 1.0e-9 && fadeStep <= 0.0)
+            fadeStep = 1.0 / (0.004 * sr);
+
+        const auto synth = (ArpSynth)p.arpSynth;
+        for (auto& n : notes)
+        {
+            if (!n.on) continue;
+            double e = std::min(1.0, n.time / 0.0015) * std::exp(-n.time / n.tau);
+            if (n.time > n.length) e *= std::exp(-(n.time - n.length) / 0.012);
+            if (n.time > 0.01 && e < 2.0e-4) { n.on = false; continue; }
+            double x = 0.0;
+            switch (synth)
+            {
+                case ArpSynth::saws:
+                    x = (n.saw[0].tick(n.inc[0]) + n.saw[1].tick(n.inc[1]) + n.saw[2].tick(n.inc[2])) * 0.42;
+                    break;
+                case ArpSynth::pulse:
+                {
+                    // Pulse from two saws, with a square an octave down.
+                    n.saw[1].phase = n.saw[0].phase + 0.30 + 0.12 * std::sin(twoPi * 0.4 * time);
+                    if (n.saw[1].phase >= 1.0) n.saw[1].phase -= 1.0;
+                    const double a = n.saw[0].tick(n.inc[0]), b = n.saw[1].tick(n.inc[0]);
+                    n.phase[0] += 0.5 * n.inc[0];
+                    if (n.phase[0] >= 1.0) n.phase[0] -= 1.0;
+                    x = (a - b) * 0.55 + 0.35 * std::tanh(3.0 * std::sin(twoPi * n.phase[0]));
+                    break;
+                }
+                case ArpSynth::glass:
+                {
+                    // Two-operator FM bell.
+                    for (int i = 0; i < 2; ++i)
+                    {
+                        n.phase[i] += n.inc[0] * (i == 0 ? 1.0 : 3.5);
+                        if (n.phase[i] >= 1.0) n.phase[i] -= std::floor(n.phase[i]);
+                    }
+                    const double depth = (0.3 + 2.6 * m[1]) * std::exp(-n.time / (n.tau * 0.5)) * std::min(1.0, 2400.0 / (n.hz * 2.0));
+                    x = std::sin(twoPi * n.phase[0] + depth * std::sin(twoPi * n.phase[1])) * 0.4;
+                    break;
+                }
+                case ArpSynth::acid:
+                    x = n.saw[0].tick(n.inc[0]) * 0.8;
+                    break;
+            }
+            n.f[0].tick(x);
+            x = n.f[0].lp;
+            if (synth == ArpSynth::acid) { n.f[1].tick(std::tanh(1.8 * x)); x = n.f[1].lp * 0.75; }
+            x *= e * n.velocity;
+            l += x * n.gl;
+            r += x * n.gr;
+            n.time += 1.0 / sr;
+        }
+        const double k = 3.2;
+        swell = mix(1.0, (std::exp(k * progress()) - 1.0) / (std::exp(k) - 1.0) * 0.94 + 0.06, m[0]);
+    }
+
     // ---- state ----
+    const PadSettings* now = nullptr;         // only valid while rendering
+    std::array<Note, maxNotes> notes;
+    int nextTick = 0, stepCount = 0, noteIndex = 0;
+    double subSine = 0.0, subEnv = 0.0, subAmt = 0.0, subSeconds = 1.0, subGate = 1.0, subGlide = 0.001, landed = 0.0;
+    bool subOpen = true;
+    double swell = 1.0;                       // an arp's build; after the drive, which would flatten it
     bool on = false, held = false, letGoAtLength = false, filterOn = false;
     int pad = 0, untilControl = 0;
     Type type = Type::riser;
@@ -813,6 +1019,7 @@ public:
     {
         sr = sampleRate;
         for (auto& v : voices) v = Voice();
+        subOwner = 999;
         sendL.assign((size_t)std::max(1, maxBlock), 0.0f);
         sendR.assign((size_t)std::max(1, maxBlock), 0.0f);
         reverb.prepare(sr);
@@ -866,7 +1073,7 @@ public:
         int done = 0;
         while (done < n)
         {
-            int chunk = std::min(n - done, (int)sendL.size());
+            int chunk = std::min({ n - done, (int)sendL.size(), 64 });   // short, so the subs hand over smoothly
             if (buildPos >= 0.0)
             {
                 const int until = (int)std::min(1.0e9, std::ceil((buildLength - buildPos) / inc - 1.0e-6));
@@ -909,6 +1116,16 @@ private:
         std::fill(R, R + n, 0.0f);
         std::fill(sendL.begin(), sendL.begin() + n, 0.0f);
         std::fill(sendR.begin(), sendR.begin() + n, 0.0f);
+        // One sub at a time: the strongest, staying put unless another clearly overtakes it
+        // (an impact's sub hands over to the drop's as it lands).
+        size_t best = voices.size();
+        for (size_t i = 0; i < voices.size(); ++i)
+            if (voices[i].subStrength() > 1.0e-5 && (best == voices.size() || voices[i].subStrength() > voices[best].subStrength()))
+                best = i;
+        if (best < voices.size() && (subOwner >= voices.size() || voices[best].subStrength() > 1.3 * voices[subOwner].subStrength()))
+            subOwner = best;
+        for (size_t i = 0; i < voices.size(); ++i)
+            voices[i].letSubThrough(subOwner >= voices.size() || i == subOwner || voices[subOwner].subStrength() < 1.0e-5);
         for (auto& v : voices)
             if (v.active())
                 v.render(L, R, sendL.data(), sendR.data(), n, s.pads[(size_t)v.padIndex()], s.key, t);
@@ -936,6 +1153,7 @@ private:
 
     double sr = 44100.0;
     std::array<Voice, 16> voices;
+    size_t subOwner = 999;
     Reverb reverb;
     std::vector<float> sendL, sendR;
     double buildPos = -1.0, buildLength = 1.0, buildVelocity = 1.0, outGain = -1.0;

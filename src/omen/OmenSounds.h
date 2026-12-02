@@ -1,7 +1,7 @@
 #pragma once
 #include "omen/OmenDSP.h"
 
-// The built-in sounds (six of each type) and the kits made from them.
+// The built-in sounds and the kits made from them.
 namespace mage::omen
 {
 struct Sound
@@ -12,7 +12,7 @@ struct Sound
 
 inline const char* typeName(Type t)
 {
-    static constexpr const char* names[numTypes] = { "Riser", "Drop", "Impact", "Atmosphere" };
+    static constexpr const char* names[numTypes] = { "Riser", "Drop", "Impact", "Atmosphere", "Arp" };
     return names[(int)t];
 }
 
@@ -44,10 +44,17 @@ inline const MacroInfo& macroInfo(Type t, int i)
           { "WIND",    "Howling air" },
           { "TENSION", "Uneasy clashing notes that breathe in and out" },
           { "MOTION",  "How much and how fast everything shifts" },
-          { "DARK",    "Closes the sound down from open to buried" } } };
+          { "DARK",    "Closes the sound down from open to buried" } },
+        { { "BUILD",   "Low: plays at full strength throughout. High: starts quiet and dark, and grows into the peak" },
+          { "BRIGHT",  "How open the synth is" },
+          { "CLIMB",   "How far the pattern walks up the chord by the peak (up to 3 octaves)" },
+          { "SPEED UP", "Doubles the note rate part way through, then again before the peak. Higher starts sooner" },
+          { "PLUCK",   "Low: held notes. High: short plucks" },
+          { "SPREAD",  "Detunes the synth and bounces the notes left and right" } } };
     return info[(int)t][i];
 }
 
+// Saved kits remember sounds by their place in this list, so add new ones at the end.
 inline const std::vector<Sound>& sounds()
 {
     const auto make = [](const char* name, Type type, int length, std::array<float, numMacros> m,
@@ -58,6 +65,21 @@ inline const std::vector<Sound>& sounds()
         p.space = space; p.width = width; p.levelDb = level; p.variation = variation; p.tune = tune;
         return Sound { name, p };
     };
+    const auto withSub = [](Sound s, float amount, float seconds)
+    {
+        s.settings.sub = amount;
+        s.settings.subSeconds = seconds;
+        return s;
+    };
+    const auto arp = [](Sound s, ArpSynth synth, ArpPattern pattern, int chord, int rate)
+    {
+        s.settings.arpSynth = (int)synth;
+        s.settings.arpPattern = (int)pattern;
+        s.settings.arpChord = chord;
+        s.settings.arpRate = rate;
+        return s;
+    };
+    constexpr auto P = Type::arp;
     constexpr auto R = Type::riser, D = Type::drop, I = Type::impact, A = Type::atmosphere;
     constexpr float open = 20000.0f;
     static const std::vector<Sound> list {
@@ -90,6 +112,42 @@ inline const std::vector<Sound>& sounds()
         make("Dread",            A, 4, { 0.45f, 0.20f, 0.20f, 1.00f, 0.50f, 0.45f }, 0.10f, open, 0.55f, 1.3f, -2.0f, 4),
         make("Machine Hum",      A, 4, { 1.00f, 0.00f, 0.10f, 0.25f, 0.15f, 0.70f }, 0.65f, 4000, 0.15f, 0.9f, -5.5f, 5),
         make("Veil",             A, 4, { 0.30f, 0.55f, 0.45f, 0.15f, 0.75f, 0.10f }, 0.00f, open, 0.75f, 1.5f, -3.0f, 6),
+
+        // ---- more of each, with sub on some drops and impacts ----
+        //                              climb  tone  bright stutter reverse swell
+        make("Event Horizon",    R, 5, { 0.85f, 0.70f, 0.85f, 0.00f, 0.50f, 0.65f }, 0.20f, open, 0.45f, 1.4f, -3.5f, 7),
+        make("Chainsaw Psalm",   R, 3, { 0.45f, 0.85f, 0.90f, 0.35f, 0.00f, 0.25f }, 0.85f, open, 0.15f, 1.0f, -4.0f, 8),
+        make("Ghost Intake",     R, 1, { 0.00f, 0.05f, 0.70f, 0.00f, 0.55f, 0.90f }, 0.00f, open, 0.60f, 1.6f, -3.0f, 9),
+        make("Strobe Gale",      R, 2, { 0.00f, 0.00f, 0.95f, 1.00f, 0.00f, 0.20f }, 0.10f, open, 0.20f, 1.5f, 0.0f, 10),
+        //                              height curve  grit   punch  tail   rumble
+        withSub(make("Deepest Hell", D, 2, { 0.45f, 0.40f, 0.20f, 0.25f, 0.50f, 0.15f }, 0.10f, open, 0.05f, 1.0f, -4.0f, 7), 0.90f, 2.5f),
+        withSub(make("Breakdown Bomb", D, 1, { 0.35f, 0.85f, 0.30f, 0.85f, 0.45f, 0.00f }, 0.15f, open, 0.00f, 1.0f, -4.5f, 8), 1.00f, 1.8f),
+        withSub(make("Ruined Cathedral", D, 3, { 0.55f, 0.20f, 0.70f, 0.15f, 0.50f, 0.50f }, 0.55f, 4500, 0.30f, 1.4f, -6.5f, 9), 0.60f, 3.0f),
+        make("Laser Fall",       D, 0, { 1.00f, 0.60f, 0.10f, 0.10f, 0.15f, 0.00f }, 0.00f, open, 0.30f, 1.0f, -3.5f, 10),
+        //                              weight crack  metal  tail   size   debris
+        withSub(make("World Ender", I, 2, { 1.00f, 0.60f, 0.35f, 0.70f, 0.85f, 0.45f }, 0.25f, open, 0.45f, 1.4f, -6.0f, 7), 0.90f, 3.0f),
+        withSub(make("Tomb Door",   I, 2, { 0.75f, 0.40f, 0.20f, 0.35f, 0.65f, 0.25f }, 0.20f, 5000, 0.50f, 1.1f, -4.5f, 8), 0.75f, 1.6f),
+        withSub(make("Short Fuse",  I, 2, { 0.85f, 0.90f, 0.05f, 0.05f, 0.35f, 0.00f }, 0.35f, open, 0.08f, 1.0f, -4.0f, 9), 1.00f, 0.9f),
+        make("Scrapyard",        I, 2, { 0.35f, 0.70f, 0.85f, 0.45f, 0.30f, 0.90f }, 0.35f, open, 0.25f, 1.5f, 2.0f, 10),
+        //                              drone  choir  wind   tension motion dark
+        make("Last Light",       A, 4, { 0.55f, 0.65f, 0.15f, 0.00f, 0.30f, 0.05f }, 0.00f, open, 0.70f, 1.4f, -1.0f, 7),
+        make("Beneath the Ice",  A, 5, { 0.60f, 0.05f, 0.45f, 0.30f, 0.20f, 0.95f }, 0.05f, 2500, 0.70f, 1.5f, -1.0f, 8),
+        make("Swarm",            A, 4, { 0.25f, 0.00f, 0.35f, 0.90f, 1.00f, 0.15f }, 0.55f, open, 0.30f, 1.6f, -7.5f, 9),
+        make("Monastery",        A, 4, { 0.10f, 1.00f, 0.00f, 0.00f, 0.15f, 0.70f }, 0.00f, 5000, 0.85f, 1.2f, 0.0f, 10),
+
+        // ---- arps: chord 0 minor, 1 major, 2 minor 7, 3 sus 2, 4 fifths, 5 phrygian, 6 diminished ----
+        //       rate 0 = 1/8, 1 = 1/8 triplet, 2 = 1/16, 3 = 1/16 triplet, 4 = 1/32
+        //                              build bright climb speedup pluck spread
+        arp(make("Neon Ascent",     P, 4, { 0.85f, 0.85f, 0.35f, 0.35f, 0.35f, 0.60f }, 0.05f, open, 0.30f, 1.3f, 2.5f, 1), ArpSynth::saws,  ArpPattern::up,     0, 2),
+        arp(make("Nightdrive",      P, 4, { 0.30f, 0.65f, 0.00f, 0.00f, 0.45f, 0.35f }, 0.10f, open, 0.25f, 1.2f, -2.0f, 2), ArpSynth::pulse, ArpPattern::upDown, 2, 2),
+        arp(make("Crystal Spiral",  P, 4, { 0.70f, 0.50f, 0.67f, 0.30f, 0.40f, 0.80f }, 0.00f, open, 0.60f, 1.4f, -2.5f, 3), ArpSynth::glass, ArpPattern::skip,   3, 2),
+        arp(make("Acid Ritual",     P, 3, { 0.75f, 0.80f, 0.20f, 0.50f, 0.50f, 0.20f }, 0.45f, open, 0.15f, 1.0f, -3.0f, 4), ArpSynth::acid,  ArpPattern::pedal,  5, 2),
+        arp(make("Clockwork Curse", P, 3, { 0.55f, 0.45f, 0.00f, 0.00f, 0.90f, 0.50f }, 0.00f, open, 0.35f, 1.2f, 0.0f, 5), ArpSynth::pulse, ArpPattern::pedal,  6, 1),
+        arp(make("Stargate",        P, 5, { 1.00f, 1.00f, 1.00f, 0.60f, 0.25f, 0.90f }, 0.15f, open, 0.45f, 1.5f, -2.5f, 6), ArpSynth::saws,  ArpPattern::upDown, 4, 2),
+        arp(make("Falling Runes",   P, 3, { 0.00f, 0.40f, 0.00f, 0.00f, 0.50f, 0.70f }, 0.00f, open, 0.70f, 1.4f, -4.0f, 7), ArpSynth::glass, ArpPattern::down,   0, 2),
+        arp(make("Panic Circuit",   P, 2, { 0.65f, 0.90f, 0.50f, 1.00f, 0.60f, 0.55f }, 0.40f, open, 0.15f, 1.2f, -1.5f, 8), ArpSynth::acid,  ArpPattern::random, 6, 2),
+        arp(make("Victory Lap",     P, 4, { 0.60f, 0.80f, 0.33f, 0.25f, 0.30f, 0.65f }, 0.05f, open, 0.30f, 1.3f, 1.5f, 9), ArpSynth::saws,  ArpPattern::skip,   1, 2),
+        arp(make("Wasp Nest",       P, 2, { 0.80f, 0.70f, 0.25f, 0.00f, 0.55f, 0.75f }, 0.30f, open, 0.20f, 1.4f, -0.5f, 10), ArpSynth::pulse, ArpPattern::up,    5, 4),
     };
     return list;
 }
@@ -105,7 +163,7 @@ inline int soundIndex(const char* name)
 struct Kit
 {
     const char* name;
-    std::array<const char*, numPads> pads;   // pads 1-2 risers, 3-4 drops, 5-6 impacts, 7-8 atmospheres
+    std::array<const char*, numPads> pads;   // pads 1-2 build, 3-4 drop, 5-6 hit, 7-8 atmosphere or arp
     float spaceSize, spaceTone;
     int buildPad;                            // 0-based
     std::array<int, numHits> hitPads;
@@ -122,6 +180,12 @@ inline const std::vector<Kit>& kits()
           0.68f, 0.50f, 1, { 4, 3 } },
         { "Haunted", { "Breath In", "Backmask", "Tectonic", "Abyss", "Distant Thunder", "Anvil Rite", "Barrow Wind", "Choir of Ash" },
           0.75f, 0.32f, 1, { 4, 2 } },
+        { "Neon Rite", { "Neon Ascent", "Stargate", "808 Grave", "Laser Fall", "Short Fuse", "World Ender", "Nightdrive", "Crystal Spiral" },
+          0.45f, 0.65f, 0, { 4, 2 } },
+        { "Machine Cult", { "Acid Ritual", "Chainsaw Psalm", "Breakdown Bomb", "Ruined Cathedral", "Scrapyard", "Tomb Door", "Clockwork Curse", "Swarm" },
+          0.35f, 0.50f, 0, { 4, 2 } },
+        { "Extinction", { "Event Horizon", "Strobe Gale", "Deepest Hell", "Breakdown Bomb", "World Ender", "Tomb Door", "Beneath the Ice", "Last Light" },
+          0.62f, 0.45f, 0, { 4, 2 } },
     };
     return list;
 }

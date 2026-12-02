@@ -7,7 +7,7 @@
 namespace omenui
 {
 juce::Colour typeColour(mage::omen::Type);
-// The little picture of each type: a rising wedge, a fall, a burst, waves.
+// The little picture of each type: a rising wedge, a fall, a burst, waves, climbing steps.
 void drawTypeGlyph(juce::Graphics&, mage::omen::Type, juce::Rectangle<float>, juce::Colour);
 
 // A pad: click to play it and show its controls.
@@ -89,6 +89,9 @@ public:
     void resized() override;
     void refresh();
     std::vector<std::pair<juce::Component*, juce::String>> learnables();
+    // Where the waveform goes (arps need a row of their own above it).
+    juce::Rectangle<int> waveArea() const;
+    std::function<void()> onLayoutChanged;
 private:
     void showType(mage::omen::Type);
     OmenAudioProcessor& processor;
@@ -97,7 +100,10 @@ private:
     mage::ui::ChoicePills type, length;
     mage::ui::Stepper tune, variation;
     std::array<std::unique_ptr<mage::ui::Knob>, mage::omen::numMacros> macros;
-    mage::ui::Knob drive, filter, space, width, level;
+    mage::ui::Knob drive, filter, space, width, level, sub, subLength;
+    std::array<juce::ComboBox, 4> arpBoxes;      // synth, pattern, chord, rate
+    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> arpAttachments;
+    mage::omen::Type shownType = mage::omen::Type::riser;
     std::unique_ptr<juce::ParameterAttachment> typeWatcher;
     juce::String shownName;
 };
@@ -141,6 +147,7 @@ private:
     void rebuildPresetList();
     void savePresetDialog();
     void collectLearnables();
+    void placeWave();
     void showMidiMenu(juce::Component&, const juce::String& paramID);
     void updateMidiHighlight();
     juce::Component* findLearnable(const juce::String& id) const;

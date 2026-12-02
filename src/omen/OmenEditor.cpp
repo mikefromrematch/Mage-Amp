@@ -14,6 +14,7 @@ juce::Colour typeColour(Type t)
         case Type::riser:  return th.cyan;
         case Type::drop:   return th.violet;
         case Type::impact: return th.pink;
+        case Type::arp:    return juce::Colour(0xff6dffc0);
         case Type::atmosphere: break;
     }
     return th.blue;
@@ -49,6 +50,14 @@ void drawTypeGlyph(juce::Graphics& g, Type t, juce::Rectangle<float> r, juce::Co
                 const float a = (float)i * juce::MathConstants<float>::pi / 4.0f + 0.2f, in = 0.14f, out = i % 2 ? 0.34f : 0.50f;
                 p.startNewSubPath(at(0.5f + in * std::cos(a), 0.5f + in * std::sin(a)));
                 p.lineTo(at(0.5f + out * std::cos(a), 0.5f + out * std::sin(a)));
+            }
+            break;
+        case Type::arp:
+            for (int i = 0; i < 5; ++i)
+            {
+                const float x = 0.02f + 0.20f * (float)i, y = 0.88f - 0.18f * (float)i;
+                p.startNewSubPath(at(x, y));
+                p.lineTo(at(x + 0.13f, y));
             }
             break;
         case Type::atmosphere:
@@ -183,7 +192,8 @@ void WaveView::refresh()
     now << pad << ' ' << (int)k.type << ' ' << k.length << ' ' << k.tune << ' ' << k.variation << ' ' << s.key << ' '
         << juce::String(t.bpm, 1) << ' ' << t.beatsPerBar << ' ' << s.spaceSize << ' ' << s.spaceTone << ' ' << s.outputDb;
     for (float v : k.macro) now << ' ' << v;
-    for (float v : { k.drive, k.filterHz, k.space, k.width, k.levelDb }) now << ' ' << v;
+    for (float v : { k.drive, k.filterHz, k.space, k.width, k.levelDb, k.sub, k.subSeconds }) now << ' ' << v;
+    for (int v : { k.arpSynth, k.arpPattern, k.arpChord, k.arpRate }) now << ' ' << v;
 
     const auto ms = juce::Time::getMillisecondCounter();
     if (now != signature)
@@ -320,7 +330,7 @@ void WaveView::paint(juce::Graphics& g)
             g.setColour(ivory.withAlpha(0.85f));
             const float dash[] { 4.0f, 3.0f };
             g.drawDashedLine({ x, in.getY(), x, in.getBottom() }, dash, 2, 1.2f);
-            const juce::String label = k.type == Type::riser ? "PEAK" : k.type == Type::drop ? "LANDS" : "LET GO";
+            const juce::String label = k.type == Type::riser || k.type == Type::arp ? "PEAK" : k.type == Type::drop ? "LANDS" : "LET GO";
             g.setFont(font(9.5f, true, 0.14f));
             const bool leftSide = x > in.getX() + 60.0f;
             g.drawText(label, juce::Rectangle<float>(leftSide ? x - 58.0f : x + 6.0f, in.getY(), 52.0f, 12.0f),
@@ -452,10 +462,12 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
       filter(p.state, padID(index, "Filter"), "FILTER"),
       space(p.state, padID(index, "Space"), "SPACE"),
       width(p.state, padID(index, "Width"), "WIDTH"),
-      level(p.state, padID(index, "Level"), "LEVEL")
+      level(p.state, padID(index, "Level"), "LEVEL"),
+      sub(p.state, padID(index, "Sub"), "SUB"),
+      subLength(p.state, padID(index, "SubLength"), "SUB LENGTH")
 {
     for (juce::Component* c : std::initializer_list<juce::Component*> {
-             &soundBox, &type, &length, &tune, &variation, &drive, &filter, &space, &width, &level })
+             &soundBox, &type, &length, &tune, &variation, &drive, &filter, &space, &width, &level, &sub, &subLength })
         addAndMakeVisible(c);
     for (int m = 0; m < numMacros; ++m)
     {
@@ -467,10 +479,11 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
     soundBox.setTooltip("Put one of the built-in sounds on this pad");
     for (int t = 0; t < numTypes; ++t)
     {
-        soundBox.addSectionHeading(juce::String(typeName((Type)t)).toUpperCase() + "S");
+        juce::PopupMenu menu;
         for (size_t i = 0; i < sounds().size(); ++i)
             if ((int)sounds()[i].settings.type == t)
-                soundBox.addItem(sounds()[i].name, (int)i + 1);
+                menu.addItem((int)i + 1, sounds()[i].name);
+        soundBox.getRootMenu()->addSubMenu(juce::String(typeName((Type)t)) + "s", menu);
     }
     soundBox.onChange = [this]
     {
@@ -480,7 +493,23 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
     };
     type.setTooltip("What kind of sound this pad makes");
     length.setTooltip("Locked to the tempo. Riser: time to the peak. Drop: time to land. "
+                      "Arp: how long it builds. "
                       "Atmosphere: sets the fades, and the length when exported. Impacts ignore it (use TAIL).");
+    sub.getSlider().setTooltip("Adds clean sub bass on the key note. It skips the drive, filter and reverb and stays mono.");
+    subLength.getSlider().setTooltip("How long the sub lasts after the hit, or after the drop lands");
+    static const std::pair<const char*, const char*> arpParams[] = {
+        { "ArpSynth", "The synth" }, { "ArpPattern", "The order the notes play in" },
+        { "ArpChord", "The notes, built on the key" }, { "ArpRate", "The speed it starts at (see SPEED UP)" } };
+    for (size_t i = 0; i < arpBoxes.size(); ++i)
+    {
+        const auto id = padID(pad, arpParams[i].first);
+        if (auto* c = dynamic_cast<juce::AudioParameterChoice*>(p.state.getParameter(id)))
+            arpBoxes[i].addItemList(c->choices, 1);
+        arpBoxes[i].setJustificationType(juce::Justification::centred);
+        arpBoxes[i].setTooltip(arpParams[i].second);
+        addChildComponent(arpBoxes[i]);
+        arpAttachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(p.state, id, arpBoxes[i]));
+    }
     tune.setTooltip("Semitones above or below the key");
     variation.setTooltip("Same settings, different take: changes the random details of the sound");
     drive.getSlider().setTooltip("Distortion");
@@ -499,6 +528,7 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
 
 void PadControls::showType(Type t)
 {
+    shownType = t;
     const auto c = typeColour(t);
     for (int m = 0; m < numMacros; ++m)
     {
@@ -511,23 +541,48 @@ void PadControls::showType(Type t)
     type.setAccent(c);
     length.setAccent(c);
     length.setAlpha(t == Type::impact ? 0.45f : 1.0f);
+    for (auto* k : { &sub, &subLength })
+    {
+        k->setAccent(c);
+        k->setVisible(t == Type::drop || t == Type::impact);
+    }
+    for (auto& b : arpBoxes)
+        b.setVisible(t == Type::arp);
+    resized();
+    if (onLayoutChanged)
+        onLayoutChanged();
     repaint();
 }
 
 void PadControls::resized()
 {
-    soundBox.setBounds(20, 18, 236, 36);
-    type.setBounds(272, 20, getWidth() - 272 - 20, 32);
+    if (getWidth() == 0)
+        return;
+    soundBox.setBounds(20, 18, 208, 36);
+    type.setBounds(242, 20, getWidth() - 242 - 20, 32);
     length.setBounds(20, 68, 424, 30);
     variation.setBounds(getWidth() - 20 - 126, 64, 126, 38);
     tune.setBounds(getWidth() - 20 - 126 - 10 - 126, 64, 126, 38);
     const int w = (getWidth() - 40) / numMacros;
     for (int m = 0; m < numMacros; ++m)
         macros[(size_t)m]->setBounds(20 + m * w + (w - 104) / 2, 272, 104, 118);
-    const int w2 = (getWidth() - 40) / 5;
-    int i = 0;
-    for (auto* k : { &drive, &filter, &space, &width, &level })
-        k->setBounds(20 + (i++) * w2 + (w2 - 92) / 2, 406, 92, 100);
+    // Drops and impacts have the two sub knobs in front of the shared ones.
+    std::vector<Knob*> row { &drive, &filter, &space, &width, &level };
+    if (shownType == Type::drop || shownType == Type::impact)
+        row.insert(row.begin(), { &sub, &subLength });
+    const int w2 = (getWidth() - 40) / (int)row.size();
+    for (int i = 0; i < (int)row.size(); ++i)
+        row[(size_t)i]->setBounds(20 + i * w2 + (w2 - 92) / 2, 406, 92, 100);
+
+    const int boxW = (getWidth() - 40 - 92 - 3 * 10) / 4;
+    for (int i = 0; i < (int)arpBoxes.size(); ++i)
+        arpBoxes[(size_t)i].setBounds(20 + i * (boxW + 10), 112, boxW, 30);
+}
+
+juce::Rectangle<int> PadControls::waveArea() const
+{
+    const int top = shownType == Type::arp ? 150 : 114;
+    return { 20, top, getWidth() - 40 - 92, 260 - top };
 }
 
 void PadControls::refresh()
@@ -548,6 +603,8 @@ std::vector<std::pair<juce::Component*, juce::String>> PadControls::learnables()
         { &space, padID(pad, "Space") }, { &width, padID(pad, "Width") }, { &level, padID(pad, "Level") } };
     for (int m = 0; m < numMacros; ++m)
         all.push_back({ macros[(size_t)m].get(), macroID(pad, m) });
+    all.push_back({ &sub, padID(pad, "Sub") });
+    all.push_back({ &subLength, padID(pad, "SubLength") });
     return all;
 }
 
@@ -672,9 +729,17 @@ void Panel::selectPad(int pad)
     addAndMakeVisible(*controls);
     controls->setBounds(controlArea());
     controls->toBack();
+    controls->onLayoutChanged = [this] { placeWave(); };
+    placeWave();
     wave.setPad(pad);
     collectLearnables();
     repaint();
+}
+
+void Panel::placeWave()
+{
+    if (controls != nullptr && controls->getWidth() > 0)
+        wave.setBounds(controls->waveArea() + controls->getPosition());
 }
 
 void Panel::collectLearnables()
@@ -710,7 +775,7 @@ void Panel::resized()
     const auto ca = controlArea();
     if (controls != nullptr)
         controls->setBounds(ca);
-    wave.setBounds(ca.getX() + 20, ca.getY() + 114, ca.getWidth() - 40 - 92, 146);
+    placeWave();
     exportPad.setBounds(ca.getRight() - 20 - 80, ca.getY() + 114, 80, 146);
 
     const auto ba = buildArea();

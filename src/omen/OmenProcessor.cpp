@@ -23,11 +23,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     NormalisableRange<float> filterRange(80.0f, 20000.0f);
     filterRange.setSkewForCentre(1800.0f);
 
+    NormalisableRange<float> subRange(0.2f, 8.0f);
+    subRange.setSkewForCentre(1.5f);
+    const auto amount = [](float v, int) { return v < 0.005f ? String("OFF") : String(roundToInt(v * 100.0f)) + " %"; };
+    const auto seconds = [](float v, int) { return String(v, v < 1.0f ? 2 : 1) + " s"; };
+    StringArray chordNames;
+    for (const auto& c : chords)
+        chordNames.add(c.name);
+
     for (int p = 0; p < numPads; ++p)
     {
         const auto& first = sounds()[(size_t)soundIndex(kits()[0].pads[(size_t)p])].settings;
         const String n = "Pad " + String(p + 1) + " ";
-        choice(padID(p, "Type"), n + "Type", { "Riser", "Drop", "Impact", "Atmosphere" }, (int)first.type);
+        choice(padID(p, "Type"), n + "Type", { "Riser", "Drop", "Impact", "Atmos", "Arp" }, (int)first.type);
         choice(padID(p, "Length"), n + "Length", { "1 Beat", "2 Beats", "1 Bar", "2 Bars", "4 Bars", "8 Bars" }, first.length);
         layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "Tune"), 1 }, n + "Tune", -24, 24, first.tune,
             AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) { return (v > 0 ? "+" : "") + String(v); })));
@@ -39,6 +47,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         ranged(padID(p, "Space"), n + "Space", { 0.0f, 1.0f }, first.space, percent);
         ranged(padID(p, "Width"), n + "Width", { 0.0f, 2.0f }, first.width, percent);
         ranged(padID(p, "Level"), n + "Level", { -36.0f, 12.0f }, first.levelDb, db);
+        // Drops and impacts.
+        ranged(padID(p, "Sub"), n + "Sub", { 0.0f, 1.0f }, first.sub, amount);
+        ranged(padID(p, "SubLength"), n + "Sub Length", subRange, first.subSeconds, seconds);
+        // Arps.
+        choice(padID(p, "ArpSynth"), n + "Arp Synth", { "Saws", "Pulse", "Glass", "Acid" }, first.arpSynth);
+        choice(padID(p, "ArpPattern"), n + "Arp Pattern", { "Up", "Down", "Up & Down", "Skip", "Pedal", "Random" }, first.arpPattern);
+        choice(padID(p, "ArpChord"), n + "Arp Chord", chordNames, first.arpChord);
+        choice(padID(p, "ArpRate"), n + "Arp Rate", { "1/8", "1/8 T", "1/16", "1/16 T", "1/32" }, first.arpRate);
         // Which built-in sound this pad started from (for its name only).
         layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "Sound"), 1 }, n + "Sound", 0, (int)sounds().size() - 1,
             soundIndex(kits()[0].pads[(size_t)p]), AudioParameterIntAttributes().withAutomatable(false)));
@@ -69,7 +85,9 @@ static std::vector<std::pair<juce::String, float>> valuesFor(int p, int sound)
         { padID(p, "Type"), (float)s.type }, { padID(p, "Length"), (float)s.length }, { padID(p, "Tune"), (float)s.tune },
         { padID(p, "Variation"), (float)s.variation }, { padID(p, "Drive"), s.drive }, { padID(p, "Filter"), s.filterHz },
         { padID(p, "Space"), s.space }, { padID(p, "Width"), s.width }, { padID(p, "Level"), s.levelDb },
-        { padID(p, "Sound"), (float)sound } };
+        { padID(p, "Sub"), s.sub }, { padID(p, "SubLength"), s.subSeconds }, { padID(p, "ArpSynth"), (float)s.arpSynth },
+        { padID(p, "ArpPattern"), (float)s.arpPattern }, { padID(p, "ArpChord"), (float)s.arpChord },
+        { padID(p, "ArpRate"), (float)s.arpRate }, { padID(p, "Sound"), (float)sound } };
     for (int m = 0; m < numMacros; ++m)
         v.push_back({ macroID(p, m), s.macro[(size_t)m] });
     return v;
@@ -114,6 +132,9 @@ OmenAudioProcessor::OmenAudioProcessor()
         d.drive = raw(padID(p, "Drive"));         d.filter = raw(padID(p, "Filter"));
         d.space = raw(padID(p, "Space"));         d.width = raw(padID(p, "Width"));
         d.level = raw(padID(p, "Level"));         d.sound = raw(padID(p, "Sound"));
+        d.sub = raw(padID(p, "Sub"));             d.subLength = raw(padID(p, "SubLength"));
+        d.arpSynth = raw(padID(p, "ArpSynth"));   d.arpPattern = raw(padID(p, "ArpPattern"));
+        d.arpChord = raw(padID(p, "ArpChord"));   d.arpRate = raw(padID(p, "ArpRate"));
         for (int m = 0; m < numMacros; ++m)
             d.macro[(size_t)m] = raw(macroID(p, m));
     }
@@ -157,6 +178,12 @@ Settings OmenAudioProcessor::readSettings() const
         to.space = f(from.space);
         to.width = f(from.width);
         to.levelDb = f(from.level);
+        to.sub = f(from.sub);
+        to.subSeconds = f(from.subLength);
+        to.arpSynth = i(from.arpSynth);
+        to.arpPattern = i(from.arpPattern);
+        to.arpChord = i(from.arpChord);
+        to.arpRate = i(from.arpRate);
     }
     s.key = i(keyParam);
     s.spaceSize = f(sizeParam);

@@ -21,12 +21,15 @@ Input (ch 1) → Noise Gate (pre or post) → Octave → [4x oversampled: Drive 
 Six factory presets are built in. User presets are saved as `.magepreset` files in `~/Documents/MAGE/Presets`.
 
 ## MAGE Omen
-A cinematic FX instrument: risers, drops, impacts and atmospheres, all synthesised (no samples). Put it on an
+A cinematic FX instrument: risers, drops, impacts, atmospheres and arps, all synthesised (no samples). Put it on an
 instrument track.
 - Eight pads play from MIDI notes C1 to G1 (36-43, with C3 as middle C). Their lengths are in beats and bars, so a
   2-bar riser started two bars early peaks exactly on the downbeat.
 - **Build & Hit** (note G#1, 44) plays one pad and lands up to two others on its peak.
-- Risers, drops and atmospheres follow KEY. Kits (`~/Documents/MAGE/Omen Kits`) don't change KEY or TEMPO.
+- **Arps** build to the peak like risers: pick a synth, pattern, chord and speed. SPEED UP doubles the notes on the grid.
+- Drops and impacts have **SUB** and **SUB LENGTH**: a clean mono sub on the key note that skips the drive, filter and
+  reverb. When two pads' subs overlap, one plays at a time so they can't cancel out.
+- Everything pitched follows KEY. Kits (`~/Documents/MAGE/Omen Kits`) don't change KEY or TEMPO.
 - Drag a WAV straight to a DAW track; renders are kept in `~/Documents/MAGE/Omen Renders`.
 - In the standalone app, keys 1-8 play the pads, Space is Build & Hit and Esc stops.
 
