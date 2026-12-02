@@ -148,6 +148,8 @@ namespace
                                       juce::ImageCache::getFromMemory(BinaryData::orb_sigil_glow_png, BinaryData::orb_sigil_glow_pngSize) };
         static const LogoImages tuner { juce::ImageCache::getFromMemory(BinaryData::attuner_sigil_ink_png, BinaryData::attuner_sigil_ink_pngSize),
                                         juce::ImageCache::getFromMemory(BinaryData::attuner_sigil_glow_png, BinaryData::attuner_sigil_glow_pngSize) };
+        static const LogoImages omen { juce::ImageCache::getFromMemory(BinaryData::omen_sigil_ink_png, BinaryData::omen_sigil_ink_pngSize),
+                                       juce::ImageCache::getFromMemory(BinaryData::omen_sigil_glow_png, BinaryData::omen_sigil_glow_pngSize) };
         switch (logo)
         {
             case Logo::mark:         return mark;
@@ -155,6 +157,7 @@ namespace
             case Logo::spellSigil:   return sigil;
             case Logo::orbSigil:     return orb;
             case Logo::attunerSigil: return tuner;
+            case Logo::omenSigil:    return omen;
         }
         return mark;
     }

@@ -1,10 +1,12 @@
 MAGE suite for macOS (Apple Silicon, macOS 12 or newer)
 
 What's in here
-  MAGE.app, MAGE Spell.app, MAGE Attuner.app, MAGE Orb.app   standalone apps
-  VST3/                                                      the four plugins for most DAWs
-  AAX/                                                       the four plugins for Pro Tools
-  Install MAGE.command                                       puts everything in the right place
+  MAGE, MAGE Spell, MAGE Attuner, MAGE Orb, MAGE Omen   standalone apps
+  VST3/                                                 the five plugins for most DAWs
+  AAX/                                                  the five plugins for Pro Tools
+  Install MAGE.command                                  puts everything in the right place
+
+  MAGE Omen is an instrument: add it to an instrument or MIDI track, not as an insert effect.
 
 Install
   1. Right-click "Install MAGE.command" and choose Open, then click Open again.

@@ -1,8 +1,8 @@
-"""Paint the Orb and Attuner symbols in the brush-ink style of the MAGE mark:
+"""Paint the Orb, Attuner and Omen symbols in the brush-ink style of the MAGE mark:
 chunky strokes with clumped ends, dry-brush tails, drip streaks and splatter.
 
 usage: python brush_symbols.py <repo root>     (needs numpy and Pillow)
-writes assets/brand/orb_brush_light.png and attuner_brush_light.png
+writes assets/brand/orb_brush_light.png, attuner_brush_light.png and omen_brush_light.png
 (light ink on transparent, like spell_sigil_light.png), used by make_app_icons.py.
 """
 import sys
@@ -209,6 +209,40 @@ def attuner(path):
     return k.finish(path)
 
 
+def omen(path):
+    """A slit-pupilled eye, weeping ink, with three strokes of warning above it."""
+    k = Ink(41)
+    cx, cy, W = 1000, 960, 660
+    t = np.linspace(-1, 1, 120)
+    # The lids: two loaded strokes crossing at the corners and dragging off the ends.
+    upper = [(cx + W * x, cy + 30 - 330 * (1 - x * x) ** 0.85 + 26 * x) for x in t]
+    lower = [(cx - W * x * 0.96, cy + 20 + 270 * (1 - x * x) ** 0.9 + 26 * -x) for x in t]
+    up = k.stroke(upper, 46, 62, jitter=4)
+    lo = k.stroke(lower, 50, 30, jitter=4)
+    k.clump(up[0], 66)
+    k.dry_tail(up[-1], (1, 0.28), 50, 300, hairs=30, spread=0.07)
+    k.dry_tail(lo[-1], (-1, -0.12), 34, 260, hairs=24, spread=0.07)
+    # The iris: a broken ring, then the slit.
+    th = np.linspace(np.radians(-60), np.radians(262), 130)
+    iris = k.stroke([(cx + 188 * np.cos(a), cy - 8 + 196 * np.sin(a)) for a in th], 30, 22, jitter=3)
+    k.dry_tail(iris[-1], iris[-1] - iris[-8], 20, 70, hairs=10)
+    k.stroke([(cx + 4, cy - 150), (cx, cy - 10)], 10, 46, jitter=2, wobble=0.08)
+    k.stroke([(cx, cy - 10), (cx - 4, cy + 150)], 46, 8, jitter=2, wobble=0.08)
+    # Three strokes above, the middle one longest.
+    marks = []
+    for x0, y0, x1, y1, w in ((cx - 400, 470, cx - 310, 640, 34), (cx + 6, 250, cx + 2, 530, 44), (cx + 410, 480, cx + 318, 650, 34)):
+        seg = k.stroke([(x0, y0), (x1, y1)], w, w * 0.45, jitter=3)
+        k.clump(seg[0], w * 1.35, n=9)
+        k.dry_tail(seg[-1], seg[-1] - seg[-6], w * 0.45, 70, hairs=8, spread=0.06)
+        marks.append(seg)
+    # It weeps.
+    k.drips(cx - 330, cx - 190, cy + 230, 6, 420)
+    k.drips(cx - 60, cx + 70, cy + 270, 7, 560)
+    k.drips(cx + 210, cx + 330, cy + 220, 5, 360)
+    k.splatter((cx, cy), 820, 700, 1250, near=np.concatenate([up, lo] + marks))
+    return k.finish(path)
+
+
 def in_app_logo(light_png, out_dir, name, size=460):
     """The pair the plugins draw with (see drawLogo): white ink with alpha, which the
     UI tints with the theme gradient, and a soft glow of the same size."""
@@ -234,6 +268,8 @@ if __name__ == '__main__':
     out = root / 'assets' / 'brand'
     orb(out / 'orb_brush_light.png')
     attuner(out / 'attuner_brush_light.png')
+    omen(out / 'omen_brush_light.png')
     in_app_logo(out / 'orb_brush_light.png', root / 'assets', 'orb_sigil')
     in_app_logo(out / 'attuner_brush_light.png', root / 'assets', 'attuner_sigil')
+    in_app_logo(out / 'omen_brush_light.png', root / 'assets', 'omen_sigil')
     print('ok')

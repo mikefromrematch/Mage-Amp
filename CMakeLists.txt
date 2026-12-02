@@ -65,7 +65,8 @@ juce_add_binary_data(MageAssets SOURCES
     assets/mage_wordmark_ink.png assets/mage_wordmark_glow.png
     assets/spell_sigil_ink.png assets/spell_sigil_glow.png
     assets/orb_sigil_ink.png assets/orb_sigil_glow.png
-    assets/attuner_sigil_ink.png assets/attuner_sigil_glow.png)
+    assets/attuner_sigil_ink.png assets/attuner_sigil_glow.png
+    assets/omen_sigil_ink.png assets/omen_sigil_glow.png)
 
 target_link_libraries(MAGE PRIVATE
     MageAssets
@@ -217,6 +218,51 @@ target_link_libraries(MAGEOrb PRIVATE
     juce::juce_recommended_warning_flags
 )
 
+# MAGE Omen: cinematic FX instrument (risers, drops, impacts, atmospheres, arps), played from
+# pads or MIDI notes. The suite's only instrument: no audio input.
+juce_add_plugin(MAGEOmen
+    COMPANY_NAME "MAGE Audio"
+    PRODUCT_NAME "MAGE Omen"
+    ICON_BIG assets/brand/omen_icon.png
+    BUNDLE_ID "com.mageaudio.omen"
+    PLUGIN_MANUFACTURER_CODE MgAu
+    PLUGIN_CODE Momn
+    FORMATS VST3 AAX Standalone
+    VST3_CATEGORIES Instrument Synth
+    AAX_CATEGORY SWGenerators
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+)
+
+juce_generate_juce_header(MAGEOmen)
+
+target_sources(MAGEOmen PRIVATE
+    src/omen/OmenProcessor.cpp
+    src/omen/OmenEditor.cpp
+    src/PresetManager.cpp
+    src/MidiLearn.cpp
+    src/ui/Widgets.cpp
+)
+
+target_include_directories(MAGEOmen PRIVATE src)
+
+target_compile_definitions(MAGEOmen PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+)
+
+target_link_libraries(MAGEOmen PRIVATE
+    MageAssets
+    juce::juce_audio_utils
+    juce::juce_dsp
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags
+    juce::juce_recommended_warning_flags
+)
+
 # JUCE ad-hoc signs each bundle and only then writes moduleinfo.json into the VST3
 # (and touches the standalone app's resources), so the bundles come out with a broken
 # signature that macOS and some DAWs reject. Re-sign each one as the very last
@@ -225,7 +271,8 @@ if(APPLE)
     set(MAGE_BUNDLES MAGE_VST3 MAGE_AAX MAGE_Standalone
                      MAGESpell_VST3 MAGESpell_AAX MAGESpell_Standalone
                      MAGEAttuner_VST3 MAGEAttuner_AAX MAGEAttuner_Standalone
-                     MAGEOrb_VST3 MAGEOrb_AAX MAGEOrb_Standalone)
+                     MAGEOrb_VST3 MAGEOrb_AAX MAGEOrb_Standalone
+                     MAGEOmen_VST3 MAGEOmen_AAX MAGEOmen_Standalone)
     foreach(bundle_target IN LISTS MAGE_BUNDLES)
         add_custom_command(TARGET ${bundle_target} POST_BUILD
             COMMAND codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:${bundle_target}>"

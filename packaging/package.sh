@@ -1,6 +1,6 @@
 #!/bin/bash
 # Packs the built MAGE suite into dist/MAGE-macOS.zip:
-#   MAGE/<the three apps>, MAGE/VST3/ and MAGE/AAX/ <the three plugins>, the installer and README.
+#   MAGE/<the apps>, MAGE/VST3/ and MAGE/AAX/ <the plugins>, the installer and README.
 # Usage: packaging/package.sh [build dir]   (run from the repo root; default build dir: build)
 set -euo pipefail
 
@@ -33,7 +33,7 @@ add_bundle() {
   codesign --verify --deep --strict --verbose=2 "$target"
 }
 
-for NAME in "MAGE" "MAGE Spell" "MAGE Attuner" "MAGE Orb"; do
+for NAME in "MAGE" "MAGE Spell" "MAGE Attuner" "MAGE Orb" "MAGE Omen"; do
   add_bundle "$(find_bundle "$NAME.app")" "$OUT/$NAME.app"
   add_bundle "$(find_bundle "$NAME.vst3")" "$OUT/VST3/$NAME.vst3"
   add_bundle "$(find_bundle "$NAME.aaxplugin")" "$OUT/AAX/$NAME.aaxplugin"

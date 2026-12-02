@@ -99,6 +99,7 @@ public:
     void mouseExit(const juce::MouseEvent&) override  { repaint(); }
     juce::Slider& getSlider() { return slider; }
     void setAccent(juce::Colour);
+    void setCaption(const juce::String& text) { caption = text; repaint(); }
 
 private:
     RotarySlider slider;
@@ -228,7 +229,7 @@ public:
 };
 
 // The brush mark and wordmark, tinted with the theme's gradient at paint time.
-enum class Logo { mark, wordmark, spellSigil, orbSigil, attunerSigil };
+enum class Logo { mark, wordmark, spellSigil, orbSigil, attunerSigil, omenSigil };
 void drawLogo(juce::Graphics&, Logo, juce::Rectangle<float> area);
 float logoAspect(Logo);
 
