@@ -1,0 +1,334 @@
+#include "omen/OmenProcessor.h"
+#include "omen/OmenEditor.h"
+
+using namespace mage::omen;
+
+namespace mage::omen
+{
+juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
+{
+    using namespace juce;
+    AudioProcessorValueTreeState::ParameterLayout layout;
+    const auto choice = [&](const String& id, const String& name, const StringArray& options, int def)
+    { layout.add(std::make_unique<AudioParameterChoice>(ParameterID { id, 1 }, name, options, def)); };
+    const auto ranged = [&](const String& id, const String& name, NormalisableRange<float> range, float def,
+                            std::function<String(float, int)> text)
+    {
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID { id, 1 }, name, range, def,
+                                                         AudioParameterFloatAttributes().withStringFromValueFunction(std::move(text))));
+    };
+    const auto percent = [](float v, int) { return String(roundToInt(v * 100.0f)) + " %"; };
+    const auto db = [](float v, int) { return (v > 0.05f ? "+" : "") + String(v, 1) + " dB"; };
+    const auto hz = [](float v, int) { return v >= 19900.0f ? String("OFF") : v >= 1000.0f ? String(v / 1000.0f, 1) + " kHz" : String(roundToInt(v)) + " Hz"; };
+    NormalisableRange<float> filterRange(80.0f, 20000.0f);
+    filterRange.setSkewForCentre(1800.0f);
+
+    for (int p = 0; p < numPads; ++p)
+    {
+        const auto& first = sounds()[(size_t)soundIndex(kits()[0].pads[(size_t)p])].settings;
+        const String n = "Pad " + String(p + 1) + " ";
+        choice(padID(p, "Type"), n + "Type", { "Riser", "Drop", "Impact", "Atmosphere" }, (int)first.type);
+        choice(padID(p, "Length"), n + "Length", { "1 Beat", "2 Beats", "1 Bar", "2 Bars", "4 Bars", "8 Bars" }, first.length);
+        layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "Tune"), 1 }, n + "Tune", -24, 24, first.tune,
+            AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) { return (v > 0 ? "+" : "") + String(v); })));
+        layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "Variation"), 1 }, n + "Variation", 1, 99, first.variation));
+        for (int m = 0; m < numMacros; ++m)
+            ranged(macroID(p, m), n + "Shape " + String(m + 1), { 0.0f, 1.0f }, first.macro[(size_t)m], percent);
+        ranged(padID(p, "Drive"), n + "Drive", { 0.0f, 1.0f }, first.drive, percent);
+        ranged(padID(p, "Filter"), n + "Filter", filterRange, first.filterHz, hz);
+        ranged(padID(p, "Space"), n + "Space", { 0.0f, 1.0f }, first.space, percent);
+        ranged(padID(p, "Width"), n + "Width", { 0.0f, 2.0f }, first.width, percent);
+        ranged(padID(p, "Level"), n + "Level", { -36.0f, 12.0f }, first.levelDb, db);
+        // Which built-in sound this pad started from (for its name only).
+        layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "Sound"), 1 }, n + "Sound", 0, (int)sounds().size() - 1,
+            soundIndex(kits()[0].pads[(size_t)p]), AudioParameterIntAttributes().withAutomatable(false)));
+    }
+
+    choice("key", "Key", { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 4);
+    layout.add(std::make_unique<AudioParameterInt>(ParameterID { "tempo", 1 }, "Tempo (no host)", 40, 260, 120,
+        AudioParameterIntAttributes().withAutomatable(false)));
+    StringArray padNumbers, hitOptions { "Off" };
+    for (int p = 0; p < numPads; ++p)
+    {
+        padNumbers.add("Pad " + String(p + 1));
+        hitOptions.add("Pad " + String(p + 1));
+    }
+    choice("buildPad", "Build Pad", padNumbers, kits()[0].buildPad);
+    for (int h = 0; h < numHits; ++h)
+        choice(hitID(h), "Hit " + String(h + 1), hitOptions, kits()[0].hitPads[(size_t)h] + 1);
+    ranged("spaceSize", "Space Size", { 0.0f, 1.0f }, kits()[0].spaceSize, percent);
+    ranged("spaceTone", "Space Tone", { 0.0f, 1.0f }, kits()[0].spaceTone, percent);
+    ranged("output", "Output", { -36.0f, 12.0f }, 0.0f, db);
+    return layout;
+}
+
+static std::vector<std::pair<juce::String, float>> valuesFor(int p, int sound)
+{
+    const auto& s = sounds()[(size_t)sound].settings;
+    std::vector<std::pair<juce::String, float>> v {
+        { padID(p, "Type"), (float)s.type }, { padID(p, "Length"), (float)s.length }, { padID(p, "Tune"), (float)s.tune },
+        { padID(p, "Variation"), (float)s.variation }, { padID(p, "Drive"), s.drive }, { padID(p, "Filter"), s.filterHz },
+        { padID(p, "Space"), s.space }, { padID(p, "Width"), s.width }, { padID(p, "Level"), s.levelDb },
+        { padID(p, "Sound"), (float)sound } };
+    for (int m = 0; m < numMacros; ++m)
+        v.push_back({ macroID(p, m), s.macro[(size_t)m] });
+    return v;
+}
+
+std::vector<PresetManager::Factory> factoryKits()
+{
+    std::vector<PresetManager::Factory> out;
+    for (const auto& kit : kits())
+    {
+        PresetManager::Factory f { kit.name, {} };
+        for (int p = 0; p < numPads; ++p)
+            for (auto& v : valuesFor(p, soundIndex(kit.pads[(size_t)p])))
+                f.values.push_back(v);
+        f.values.push_back({ "spaceSize", kit.spaceSize });
+        f.values.push_back({ "spaceTone", kit.spaceTone });
+        f.values.push_back({ "buildPad", (float)kit.buildPad });
+        for (int h = 0; h < numHits; ++h)
+            f.values.push_back({ hitID(h), (float)(kit.hitPads[(size_t)h] + 1) });
+        out.push_back(std::move(f));
+    }
+    return out;
+}
+} // namespace mage::omen
+
+OmenAudioProcessor::OmenAudioProcessor()
+    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+      state(*this, &undoManager, "MAGEOmen", createLayout()),
+      presets(state, undoManager, factoryKits(), "Omen Kits"),
+      midiLearn(*this, "OmenMidiMap.xml")
+{
+    // The song's key and tempo stay put when you switch kits.
+    presets.excludeFromPresets("key");
+    presets.excludeFromPresets("tempo");
+
+    const auto raw = [this](const juce::String& id) { auto* p = state.getRawParameterValue(id); jassert(p != nullptr); return p; };
+    for (int p = 0; p < numPads; ++p)
+    {
+        auto& d = padParams[(size_t)p];
+        d.type = raw(padID(p, "Type"));           d.length = raw(padID(p, "Length"));
+        d.tune = raw(padID(p, "Tune"));           d.variation = raw(padID(p, "Variation"));
+        d.drive = raw(padID(p, "Drive"));         d.filter = raw(padID(p, "Filter"));
+        d.space = raw(padID(p, "Space"));         d.width = raw(padID(p, "Width"));
+        d.level = raw(padID(p, "Level"));         d.sound = raw(padID(p, "Sound"));
+        for (int m = 0; m < numMacros; ++m)
+            d.macro[(size_t)m] = raw(macroID(p, m));
+    }
+    keyParam = raw("key");          tempoParam = raw("tempo");
+    sizeParam = raw("spaceSize");   toneParam = raw("spaceTone");
+    outputParam = raw("output");    buildParam = raw("buildPad");
+    for (int h = 0; h < numHits; ++h)
+        hitParams[(size_t)h] = raw(hitID(h));
+    midiLearn.loadDefault();
+}
+
+bool OmenAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
+{
+    return layouts.getMainInputChannelSet().isDisabled()
+        && layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+}
+
+void OmenAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
+{
+    engine.prepare(sampleRate, samplesPerBlock);
+    wasPlaying = false;
+}
+
+Settings OmenAudioProcessor::readSettings() const
+{
+    Settings s;
+    const auto i = [](const std::atomic<float>* p) { return juce::roundToInt(p->load(std::memory_order_relaxed)); };
+    const auto f = [](const std::atomic<float>* p) { return p->load(std::memory_order_relaxed); };
+    for (int p = 0; p < numPads; ++p)
+    {
+        const auto& from = padParams[(size_t)p];
+        auto& to = s.pads[(size_t)p];
+        to.type = (Type)i(from.type);
+        to.length = i(from.length);
+        to.tune = i(from.tune);
+        to.variation = i(from.variation);
+        for (size_t m = 0; m < numMacros; ++m)
+            to.macro[m] = f(from.macro[m]);
+        to.drive = f(from.drive);
+        to.filterHz = f(from.filter);
+        to.space = f(from.space);
+        to.width = f(from.width);
+        to.levelDb = f(from.level);
+    }
+    s.key = i(keyParam);
+    s.spaceSize = f(sizeParam);
+    s.spaceTone = f(toneParam);
+    s.outputDb = f(outputParam);
+    s.buildPad = i(buildParam);
+    for (size_t h = 0; h < numHits; ++h)
+        s.hitPads[h] = i(hitParams[h]) - 1;
+    return s;
+}
+
+Transport OmenAudioProcessor::currentTransport() const
+{
+    Transport t;
+    t.bpm = hostTempo.load() ? bpm.load() : (double)tempoParam->load();
+    t.beatsPerBar = beatsPerBar.load();
+    return t;
+}
+
+void OmenAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    midiLearn.process(midi);
+
+    const int n = buffer.getNumSamples();
+    if (buffer.getNumChannels() < 2 || n == 0)
+    {
+        buffer.clear();
+        return;
+    }
+
+    bool playing = false, gotTempo = false;
+    if (auto* head = getPlayHead())
+        if (const auto position = head->getPosition())
+        {
+            playing = position->getIsPlaying();
+            if (const auto tempo = position->getBpm(); tempo.hasValue() && *tempo > 10.0)
+            {
+                bpm.store(*tempo);
+                gotTempo = true;
+            }
+            if (const auto sig = position->getTimeSignature(); sig.hasValue() && sig->numerator > 0 && sig->denominator > 0)
+                beatsPerBar.store(sig->numerator * 4.0 / sig->denominator);
+        }
+    hostTempo.store(gotTempo && wrapperType != wrapperType_Standalone);
+
+    const auto settings = readSettings();
+    const auto transport = currentTransport();
+
+    // Stopping the song stops what's playing (the reverb rings out).
+    if (wasPlaying && !playing)
+        engine.stop(0.12, false);
+    wasPlaying = playing;
+
+    if (stopRequested.exchange(false))
+        engine.stop(0.08, true);
+    for (int p = 0; p < numPads; ++p)
+    {
+        if (padOn[(size_t)p].exchange(false))
+            engine.trigger(p, 1.0, settings, transport);
+        if (padOff[(size_t)p].exchange(false))
+            engine.release(p);
+    }
+    if (buildOn.exchange(false))
+        engine.startBuild(1.0, settings, transport);
+
+    auto* L = buffer.getWritePointer(0);
+    auto* R = buffer.getWritePointer(1);
+    int done = 0;
+    for (const auto meta : midi)
+    {
+        const int at = juce::jlimit(done, n, meta.samplePosition);
+        if (at > done)
+        {
+            engine.render(L + done, R + done, at - done, settings, transport);
+            done = at;
+        }
+        const auto msg = meta.getMessage();
+        if (msg.isNoteOn())
+        {
+            const int note = msg.getNoteNumber();
+            if (note == buildNote)
+                engine.startBuild(msg.getFloatVelocity(), settings, transport);
+            else
+                engine.trigger(note - firstNote, msg.getFloatVelocity(), settings, transport);
+        }
+        else if (msg.isNoteOff())
+            engine.release(msg.getNoteNumber() - firstNote);
+        else if (msg.isAllNotesOff() || msg.isAllSoundOff())
+            engine.stop(0.08, msg.isAllSoundOff());
+    }
+    if (done < n)
+        engine.render(L + done, R + done, n - done, settings, transport);
+    midi.clear();
+    for (int ch = 2; ch < buffer.getNumChannels(); ++ch)
+        buffer.clear(ch, 0, n);
+
+    for (int p = 0; p < numPads; ++p)
+    {
+        auto& v = padView[(size_t)p];
+        v.progress.store((float)engine.padProgress(p));
+        v.level.store((float)engine.padLevel(p));
+        v.held.store(engine.padHeld(p));
+    }
+    buildProgress.store((float)engine.buildProgress());
+    outputPeak.store(juce::jmax(buffer.getMagnitude(0, n), outputPeak.load() * 0.9f));
+}
+
+// ---------------------------------------------------------------------------
+void OmenAudioProcessor::loadSound(int pad, int sound)
+{
+    if (!juce::isPositiveAndBelow(pad, numPads) || !juce::isPositiveAndBelow(sound, (int)sounds().size()))
+        return;
+    undoManager.beginNewTransaction("Load sound");
+    for (const auto& [id, value] : valuesFor(pad, sound))
+        if (auto* p = state.getParameter(id))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(p->convertTo0to1(value));
+            p->endChangeGesture();
+        }
+    undoManager.beginNewTransaction();
+}
+
+int OmenAudioProcessor::soundOn(int pad) const
+{
+    return juce::jlimit(0, (int)sounds().size() - 1, juce::roundToInt(padParams[(size_t)pad].sound->load()));
+}
+
+bool OmenAudioProcessor::soundEdited(int pad) const
+{
+    for (const auto& [id, value] : valuesFor(pad, soundOn(pad)))
+        if (auto* p = state.getParameter(id); p != nullptr && std::abs(p->getValue() - p->convertTo0to1(value)) > 0.002f)
+            return true;
+    return false;
+}
+
+juce::String OmenAudioProcessor::padName(int pad) const
+{
+    // Once the type is changed it isn't that sound any more.
+    const auto& s = sounds()[(size_t)soundOn(pad)];
+    const auto type = (Type)juce::roundToInt(padParams[(size_t)pad].type->load());
+    if (type != s.settings.type)
+        return juce::String("New ") + typeName(type);
+    return s.name + juce::String(soundEdited(pad) ? " *" : "");
+}
+
+void OmenAudioProcessor::getStateInformation(juce::MemoryBlock& data)
+{
+    auto tree = state.copyState();
+    tree.removeChild(tree.getChildWithName(mage::MidiLearn::treeType), nullptr);
+    tree.appendChild(midiLearn.toValueTree(), nullptr);
+    if (auto xml = tree.createXml())
+        copyXmlToBinary(*xml, data);
+}
+
+void OmenAudioProcessor::setStateInformation(const void* data, int size)
+{
+    if (auto xml = getXmlFromBinary(data, size))
+    {
+        auto tree = juce::ValueTree::fromXml(*xml);
+        if (!tree.hasType(state.state.getType()))
+            return;
+        if (const auto map = tree.getChildWithName(mage::MidiLearn::treeType); map.isValid())
+        {
+            midiLearn.fromValueTree(map);
+            tree.removeChild(map, nullptr);
+        }
+        state.replaceState(tree);
+    }
+}
+
+juce::AudioProcessorEditor* OmenAudioProcessor::createEditor() { return new OmenEditor(*this); }
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new OmenAudioProcessor(); }
