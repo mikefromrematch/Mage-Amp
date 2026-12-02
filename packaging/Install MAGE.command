@@ -18,6 +18,8 @@ VST3_DIR="${MAGE_VST3_DIR:-$HOME/Library/Audio/Plug-Ins/VST3}"
 AAX_DIR="${MAGE_AAX_DIR:-/Library/Application Support/Avid/Audio/Plug-Ins}"
 mkdir -p "$APPS_DIR" "$VST3_DIR"
 
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
 # install_bundle <bundle> <folder> [command prefix, e.g. sudo]
 install_bundle() {
   local source="$1" target_dir="$2"
@@ -27,6 +29,12 @@ install_bundle() {
   ${run[@]+"${run[@]}"} rm -rf "$target_dir/$name"
   ${run[@]+"${run[@]}"} ditto "$source" "$target_dir/$name"
   ${run[@]+"${run[@]}"} xattr -dr com.apple.quarantine "$target_dir/$name" 2>/dev/null || true
+  # ditto keeps the bundle's old date, and Finder / the Dock key their saved icons on
+  # it, so an updated app could keep showing its previous icon. Stamp it as new.
+  ${run[@]+"${run[@]}"} touch "$target_dir/$name"
+  if [[ "$name" == *.app ]]; then
+    "$LSREGISTER" -f "$target_dir/$name" 2>/dev/null || true
+  fi
   echo "  $name  ->  $target_dir"
 }
 
