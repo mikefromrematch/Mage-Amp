@@ -29,12 +29,15 @@ instrument track.
 - **Arps** build to the peak like risers: pick a synth, pattern, chord and speed. SPEED UP doubles the notes on the grid.
 - Drops and impacts have **SUB** and **SUB LENGTH**: a clean mono sub on the key note that skips the drive, filter and
   reverb. When two pads' subs overlap, one plays at a time so they can't cancel out.
+- **CONJURE** makes a new version of the selected pad's sound, names it and plays it. SUBTLE, BOLD or WILD sets how far it
+  strays. Type, length and tune stay, and so does anything with its padlock closed. LEVEL is matched to the built-in
+  sounds unless it's locked. Each conjure is one undo step. Locks are saved with the session, not in kits.
 - Everything pitched follows KEY. Kits (`~/Documents/MAGE/Omen Kits`) don't change KEY or TEMPO.
 - Drag a WAV straight to a DAW track; renders are kept in `~/Documents/MAGE/Omen Renders`.
 - In the standalone app, keys 1-8 play the pads, Space is Build & Hit and Esc stops.
 
-Code: `src/omen/OmenDSP.h` (the engine, no JUCE), `OmenSounds.h` (built-in sounds and kits), `OmenRender.h` (offline
-rendering, shared by the waveform view and WAV export).
+Code: `src/omen/OmenDSP.h` (the engine, no JUCE), `OmenSounds.h` (built-in sounds and kits), `OmenConjure.h` (new versions
+of sounds), `OmenRender.h` (offline rendering, shared by the waveform view and WAV export).
 
 ## Build locally
 Install CMake and Xcode Command Line Tools, then:

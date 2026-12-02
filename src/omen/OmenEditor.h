@@ -81,6 +81,51 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
+// Rolls a new version of the selected pad's sound.
+class ConjureButton final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    ConjureButton();
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override  { repaint(); }
+    void refresh();                     // fades the flash
+    std::function<void()> onClick;
+private:
+    float glow = 0.0f;
+};
+
+// How far CONJURE strays. Click for the next setting.
+class StrengthTile final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit StrengthTile(juce::AudioProcessorValueTreeState&);
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override  { repaint(); }
+private:
+    int value = 0;
+    juce::ParameterAttachment attachment;
+};
+
+// The little padlock on a control: CONJURE leaves it alone while it's closed.
+class LockButton final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    LockButton();
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override  { repaint(); }
+    void setLocked(bool);
+    bool isLocked() const { return locked; }
+    std::function<void(bool)> onChange;
+private:
+    bool locked = false;
+};
+
 // Everything belonging to one pad. Rebuilt when another pad is selected.
 class PadControls final : public juce::Component
 {
@@ -94,6 +139,7 @@ public:
     std::function<void()> onLayoutChanged;
 private:
     void showType(mage::omen::Type);
+    juce::Component& lockable(int which);     // the control a lock belongs to
     OmenAudioProcessor& processor;
     int pad;
     juce::ComboBox soundBox;
@@ -101,6 +147,7 @@ private:
     mage::ui::Stepper tune, variation;
     std::array<std::unique_ptr<mage::ui::Knob>, mage::omen::numMacros> macros;
     mage::ui::Knob drive, filter, space, width, level, sub, subLength;
+    std::array<LockButton, mage::omen::numLocks> locks;
     std::array<juce::ComboBox, 4> arpBoxes;      // synth, pattern, chord, rate
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> arpAttachments;
     mage::omen::Type shownType = mage::omen::Type::riser;
@@ -165,6 +212,8 @@ private:
     std::unique_ptr<PadControls> controls;
     WaveView wave;
     DragTile exportPad, exportBuild;
+    ConjureButton conjure;
+    StrengthTile strength;
     BuildButton build;
     juce::TextButton stop { "STOP" };
     juce::ComboBox buildPad;

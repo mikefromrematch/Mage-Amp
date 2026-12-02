@@ -452,6 +452,129 @@ void DragTile::mouseUp(const juce::MouseEvent& e)
 }
 
 // ===========================================================================
+ConjureButton::ConjureButton()
+{
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    setTooltip("Makes a new version of this pad's sound and plays it. The type, length and tune stay, and so does "
+               "anything you lock. Undo brings the old sound back.");
+}
+
+void ConjureButton::mouseDown(const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() || !onClick)
+        return;
+    glow = 1.0f;
+    repaint();
+    onClick();
+}
+
+void ConjureButton::refresh()
+{
+    if (glow > 0.0f)
+    {
+        glow = juce::jmax(0.0f, glow - 0.06f);
+        repaint();
+    }
+}
+
+void ConjureButton::paint(juce::Graphics& g)
+{
+    useThemeOf(*this);
+    auto r = getLocalBounds().toFloat().reduced(1.0f);
+    const float lift = juce::jmax(glow, isMouseOver() ? 0.35f : 0.0f);
+    g.setGradientFill(juce::ColourGradient(violet.withAlpha(0.22f + 0.35f * lift), r.getX(), r.getBottom(),
+                                           pink.withAlpha(0.28f + 0.40f * lift), r.getRight(), r.getY(), false));
+    g.fillRoundedRectangle(r, 10.0f);
+    g.setGradientFill(juce::ColourGradient(violet, r.getX(), r.getBottom(), pink, r.getRight(), r.getY(), false));
+    g.drawRoundedRectangle(r, 10.0f, 1.5f);
+    const auto words = r.removeFromBottom(22.0f).withTrimmedBottom(4.0f);
+    drawLogo(g, Logo::omenSigil, r.withTrimmedTop(5.0f).withSizeKeepingCentre(50.0f, 46.0f));
+    g.setColour(ivory);
+    g.setFont(font(10.5f, true, 0.12f));
+    g.drawText("CONJURE", words, juce::Justification::centred, false);
+}
+
+StrengthTile::StrengthTile(juce::AudioProcessorValueTreeState& s)
+    : attachment(*s.getParameter("conjure"), [this](float v) { value = juce::roundToInt(v); repaint(); })
+{
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    setTooltip("How far CONJURE strays from the sound. SUBTLE: a close relative. BOLD: clearly different. "
+               "WILD: anything goes, and arps may change chord. Click to switch.");
+    attachment.sendInitialUpdate();
+}
+
+void StrengthTile::mouseDown(const juce::MouseEvent& e)
+{
+    if (!e.mods.isPopupMenu())
+        attachment.setValueAsCompleteGesture((float)((value + 1) % 3));
+}
+
+void StrengthTile::paint(juce::Graphics& g)
+{
+    useThemeOf(*this);
+    const auto r = getLocalBounds().toFloat().reduced(1.0f);
+    g.setColour(currentTheme().control.brighter(isMouseOver() ? 0.12f : 0.0f));
+    g.fillRoundedRectangle(r, 6.0f);
+    g.setColour(pink.withAlpha(isMouseOver() ? 0.8f : 0.45f));
+    g.drawRoundedRectangle(r, 6.0f, 1.0f);
+    // One to three dots, then the name.
+    static const char* names[] = { "SUBTLE", "BOLD", "WILD" };
+    for (int i = 0; i < 3; ++i)
+    {
+        g.setColour(i <= value ? pink : dim);
+        g.fillEllipse(r.getX() + 7.0f + (float)i * 6.0f, r.getCentreY() - 2.0f, 4.0f, 4.0f);
+    }
+    g.setColour(ivory);
+    g.setFont(font(9.5f, true, 0.06f));
+    g.drawText(names[juce::jlimit(0, 2, value)], r.withTrimmedLeft(25.0f).withTrimmedRight(2.0f), juce::Justification::centred, false);
+}
+
+LockButton::LockButton()
+{
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    setLocked(true);
+    setLocked(false);
+}
+
+void LockButton::setLocked(bool l)
+{
+    if (locked == l)
+        return;
+    locked = l;
+    setTooltip(locked ? "Locked: CONJURE leaves this alone. Click to unlock." : "Click to lock, so CONJURE leaves this alone");
+    repaint();
+}
+
+void LockButton::mouseDown(const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+        return;
+    setLocked(!locked);
+    if (onChange)
+        onChange(locked);
+}
+
+void LockButton::paint(juce::Graphics& g)
+{
+    useThemeOf(*this);
+    const auto r = getLocalBounds().toFloat().withSizeKeepingCentre(10.0f, 13.0f);
+    g.setColour(locked ? pink : isMouseOver() ? ivory : muted.withAlpha(0.5f));
+    const auto body = r.withTrimmedTop(6.0f);
+    juce::Path shackle;
+    const float left = r.getX() + 2.2f, right = r.getRight() - 2.2f, top = r.getY() + (locked ? 0.8f : -0.8f);
+    shackle.startNewSubPath(left, body.getY());
+    shackle.lineTo(left, top + 3.0f);
+    shackle.cubicTo(left, top - 0.6f, right, top - 0.6f, right, top + 3.0f);
+    if (locked)
+        shackle.lineTo(right, body.getY());
+    g.strokePath(shackle, juce::PathStrokeType(1.5f));
+    if (locked)
+        g.fillRoundedRectangle(body, 1.8f);
+    else
+        g.drawRoundedRectangle(body.reduced(0.6f), 1.6f, 1.2f);
+}
+
+// ===========================================================================
 PadControls::PadControls(OmenAudioProcessor& p, int index)
     : processor(p), pad(index),
       type(p.state, padID(index, "Type"), arcaneTheme().cyan),
@@ -510,6 +633,11 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
         addChildComponent(arpBoxes[i]);
         arpAttachments.push_back(std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(p.state, id, arpBoxes[i]));
     }
+    for (int i = 0; i < numLocks; ++i)        // added last, so they sit on top of their controls
+    {
+        addAndMakeVisible(locks[(size_t)i]);
+        locks[(size_t)i].onChange = [this, i](bool on) { processor.setLocked(pad, i, on); };
+    }
     tune.setTooltip("Semitones above or below the key");
     variation.setTooltip("Same settings, different take: changes the random details of the sound");
     drive.getSlider().setTooltip("Distortion");
@@ -524,6 +652,24 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
         typeWatcher->sendInitialUpdate();
     }
     refresh();
+}
+
+juce::Component& PadControls::lockable(int which)
+{
+    switch (which)
+    {
+        case lockDrive:     return drive;
+        case lockFilter:    return filter;
+        case lockSpace:     return space;
+        case lockWidth:     return width;
+        case lockLevel:     return level;
+        case lockSub:       return sub;
+        case lockSubLength: return subLength;
+        default: break;
+    }
+    if (which >= lockArpSynth)
+        return arpBoxes[(size_t)(which - lockArpSynth)];
+    return *macros[(size_t)(which - lockMacro)];
 }
 
 void PadControls::showType(Type t)
@@ -577,6 +723,15 @@ void PadControls::resized()
     const int boxW = (getWidth() - 40 - 92 - 3 * 10) / 4;
     for (int i = 0; i < (int)arpBoxes.size(); ++i)
         arpBoxes[(size_t)i].setBounds(20 + i * (boxW + 10), 112, boxW, 30);
+
+    for (int i = 0; i < numLocks; ++i)
+    {
+        const auto& control = lockable(i);
+        const auto b = control.getBounds();
+        locks[(size_t)i].setBounds(i >= lockArpSynth ? juce::Rectangle<int>(b.getX() + 2, b.getY() + 4, 20, 22)
+                                                     : juce::Rectangle<int>(b.getRight() - 20, b.getY(), 22, 22));
+        locks[(size_t)i].setVisible(control.isVisible());
+    }
 }
 
 juce::Rectangle<int> PadControls::waveArea() const
@@ -587,6 +742,9 @@ juce::Rectangle<int> PadControls::waveArea() const
 
 void PadControls::refresh()
 {
+    const auto locked = processor.locksFor(pad);
+    for (int i = 0; i < numLocks; ++i)
+        locks[(size_t)i].setLocked(mage::omen::isLocked(locked, i));
     const auto name = processor.padName(pad);
     if (name != shownName && !soundBox.isPopupActive())
     {
@@ -639,6 +797,7 @@ Panel::Panel(OmenAudioProcessor& p, bool isStandalone)
     : processor(p), standalone(isStandalone), wave(p),
       exportPad(p, "DRAG\nTO DAW", [this] { return selected; }),
       exportBuild(p, "DRAG TO DAW", [] { return buildTake; }),
+      strength(p.state),
       key(p.state, "key", "KEY", arcaneTheme().cyan),
       tempo(p.state, "tempo", "TEMPO", arcaneTheme().cyan),
       spaceSize(p.state, "spaceSize", "SIZE", arcaneTheme().blue),
@@ -654,10 +813,11 @@ Panel::Panel(OmenAudioProcessor& p, bool isStandalone)
         addAndMakeVisible(*pads[(size_t)i]);
     }
     for (juce::Component* c : std::initializer_list<juce::Component*> {
-             &wave, &exportPad, &exportBuild, &build, &stop, &buildPad, &key, &tempo, &spaceSize, &spaceTone, &output, &meter,
+             &wave, &conjure, &strength, &exportPad, &exportBuild, &build, &stop, &buildPad, &key, &tempo, &spaceSize, &spaceTone, &output, &meter,
              &presetBox, &prevPreset, &nextPreset, &savePreset, &deletePreset, &undo, &redo })
         addAndMakeVisible(c);
 
+    conjure.onClick = [this] { processor.conjurePad(selected); };
     build.setTooltip("Plays the build pad; the hit pads land exactly on its peak. MIDI note " + noteName(buildNote));
     build.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     build.onClick = [this] { processor.playBuild(); };
@@ -776,7 +936,10 @@ void Panel::resized()
     if (controls != nullptr)
         controls->setBounds(ca);
     placeWave();
-    exportPad.setBounds(ca.getRight() - 20 - 80, ca.getY() + 114, 80, 146);
+    const int cx = ca.getRight() - 20 - 80, cy = ca.getY() + 114;
+    conjure.setBounds(cx, cy, 80, 76);
+    strength.setBounds(cx, cy + 80, 80, 20);
+    exportPad.setBounds(cx, cy + 106, 80, 40);
 
     const auto ba = buildArea();
     build.setBounds(ba.getX() + 16, ba.getY() + 16, 190, ba.getHeight() - 32);
@@ -866,6 +1029,7 @@ void Panel::refresh()
     for (auto& p : pads)
         p->refresh(slow);
     wave.refresh();
+    conjure.refresh();
     build.setProgress(processor.buildProgress.load());
     meter.setLevel(processor.outputPeak.load());
     if (slow)

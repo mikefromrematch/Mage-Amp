@@ -1,6 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
-#include "omen/OmenSounds.h"
+#include "omen/OmenConjure.h"
 #include "MidiLearn.h"
 #include "PresetManager.h"
 
@@ -51,12 +51,19 @@ public:
 
     // From the window (message thread).
     void playPad(int pad)    { padOn[(size_t)pad].store(true); }
+    void auditionPad(int pad) { padAudition[(size_t)pad].store(true); }   // an atmosphere lets go after its LENGTH
     void releasePad(int pad) { padOff[(size_t)pad].store(true); }
     void playBuild()         { buildOn.store(true); }
     void stopAll()           { stopRequested.store(true); }
 
     // Puts one of the built-in sounds on a pad (one undo step).
     void loadSound(int pad, int sound);
+    // CONJURE: a new version of the pad's sound (one undo step), then plays it.
+    void conjurePad(int pad);
+    mage::omen::Strength conjureStrength() const;
+    // Which controls CONJURE leaves alone (see mage::omen::Lock). Kept with the session, not in kits.
+    juce::uint32 locksFor(int pad) const;
+    void setLocked(int pad, int which, bool);
     // The sound a pad was last loaded with, and whether it has been changed since.
     int soundOn(int pad) const;
     bool soundEdited(int pad) const;
@@ -74,26 +81,29 @@ public:
     mage::MidiLearn midiLearn;
 
     std::atomic<float> outputPeak { 0.0f };
-    struct PadView { std::atomic<float> progress { -1.0f }, level { 0.0f }; std::atomic<bool> held { false }; };
+    struct PadView { std::atomic<float> progress { -1.0f }, level { 0.0f }; std::atomic<bool> held { false }, latched { false }; };
     std::array<PadView, mage::omen::numPads> padView;
     std::atomic<float> buildProgress { -1.0f };
 
 private:
+    void setPad(const juce::String& action, const std::vector<std::pair<juce::String, float>>& values);
+
     struct PadParams
     {
         std::atomic<float> *type, *length, *tune, *variation, *drive, *filter, *space, *width, *level, *sound,
-                           *sub, *subLength, *arpSynth, *arpPattern, *arpChord, *arpRate;
+                           *sub, *subLength, *arpSynth, *arpPattern, *arpChord, *arpRate, *conjured;
         std::array<std::atomic<float>*, mage::omen::numMacros> macro;
     };
     std::array<PadParams, mage::omen::numPads> padParams;
-    std::atomic<float> *keyParam, *tempoParam, *sizeParam, *toneParam, *outputParam, *buildParam;
+    std::atomic<float> *keyParam, *tempoParam, *sizeParam, *toneParam, *outputParam, *buildParam, *strengthParam;
     std::array<std::atomic<float>*, mage::omen::numHits> hitParams;
 
     mage::omen::Engine engine;
-    std::array<std::atomic<bool>, mage::omen::numPads> padOn {}, padOff {};
+    std::array<std::atomic<bool>, mage::omen::numPads> padOn {}, padOff {}, padAudition {};
     std::atomic<bool> buildOn { false }, stopRequested { false }, hostTempo { false };
     std::atomic<double> bpm { 120.0 }, beatsPerBar { 4.0 };
     bool wasPlaying = false;
+    mage::omen::Random conjureRandom;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OmenAudioProcessor)
 };

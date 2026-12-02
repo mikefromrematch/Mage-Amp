@@ -55,6 +55,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         choice(padID(p, "ArpPattern"), n + "Arp Pattern", { "Up", "Down", "Up & Down", "Skip", "Pedal", "Random" }, first.arpPattern);
         choice(padID(p, "ArpChord"), n + "Arp Chord", chordNames, first.arpChord);
         choice(padID(p, "ArpRate"), n + "Arp Rate", { "1/8", "1/8 T", "1/16", "1/16 T", "1/32" }, first.arpRate);
+        // The name CONJURE gave it (0 = not conjured).
+        layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "Conjured"), 1 }, n + "Conjured", 0, maxConjured, 0,
+            AudioParameterIntAttributes().withAutomatable(false)));
         // Which built-in sound this pad started from (for its name only).
         layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "Sound"), 1 }, n + "Sound", 0, (int)sounds().size() - 1,
             soundIndex(kits()[0].pads[(size_t)p]), AudioParameterIntAttributes().withAutomatable(false)));
@@ -74,22 +77,31 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         choice(hitID(h), "Hit " + String(h + 1), hitOptions, kits()[0].hitPads[(size_t)h] + 1);
     ranged("spaceSize", "Space Size", { 0.0f, 1.0f }, kits()[0].spaceSize, percent);
     ranged("spaceTone", "Space Tone", { 0.0f, 1.0f }, kits()[0].spaceTone, percent);
+    layout.add(std::make_unique<AudioParameterChoice>(ParameterID { "conjure", 1 }, "Conjure Strength", StringArray { "Subtle", "Bold", "Wild" }, 1,
+        AudioParameterChoiceAttributes().withAutomatable(false)));
     ranged("output", "Output", { -36.0f, 12.0f }, 0.0f, db);
     return layout;
 }
 
-static std::vector<std::pair<juce::String, float>> valuesFor(int p, int sound)
+static std::vector<std::pair<juce::String, float>> valuesFor(int p, const PadSettings& s)
 {
-    const auto& s = sounds()[(size_t)sound].settings;
     std::vector<std::pair<juce::String, float>> v {
         { padID(p, "Type"), (float)s.type }, { padID(p, "Length"), (float)s.length }, { padID(p, "Tune"), (float)s.tune },
         { padID(p, "Variation"), (float)s.variation }, { padID(p, "Drive"), s.drive }, { padID(p, "Filter"), s.filterHz },
         { padID(p, "Space"), s.space }, { padID(p, "Width"), s.width }, { padID(p, "Level"), s.levelDb },
         { padID(p, "Sub"), s.sub }, { padID(p, "SubLength"), s.subSeconds }, { padID(p, "ArpSynth"), (float)s.arpSynth },
         { padID(p, "ArpPattern"), (float)s.arpPattern }, { padID(p, "ArpChord"), (float)s.arpChord },
-        { padID(p, "ArpRate"), (float)s.arpRate }, { padID(p, "Sound"), (float)sound } };
+        { padID(p, "ArpRate"), (float)s.arpRate } };
     for (int m = 0; m < numMacros; ++m)
         v.push_back({ macroID(p, m), s.macro[(size_t)m] });
+    return v;
+}
+
+static std::vector<std::pair<juce::String, float>> valuesFor(int p, int sound)
+{
+    auto v = valuesFor(p, sounds()[(size_t)sound].settings);
+    v.push_back({ padID(p, "Sound"), (float)sound });
+    v.push_back({ padID(p, "Conjured"), 0.0f });
     return v;
 }
 
@@ -122,6 +134,8 @@ OmenAudioProcessor::OmenAudioProcessor()
     // The song's key and tempo stay put when you switch kits.
     presets.excludeFromPresets("key");
     presets.excludeFromPresets("tempo");
+    presets.excludeFromPresets("conjure");
+    conjureRandom.seed((uint32_t)juce::Random::getSystemRandom().nextInt());
 
     const auto raw = [this](const juce::String& id) { auto* p = state.getRawParameterValue(id); jassert(p != nullptr); return p; };
     for (int p = 0; p < numPads; ++p)
@@ -135,12 +149,14 @@ OmenAudioProcessor::OmenAudioProcessor()
         d.sub = raw(padID(p, "Sub"));             d.subLength = raw(padID(p, "SubLength"));
         d.arpSynth = raw(padID(p, "ArpSynth"));   d.arpPattern = raw(padID(p, "ArpPattern"));
         d.arpChord = raw(padID(p, "ArpChord"));   d.arpRate = raw(padID(p, "ArpRate"));
+        d.conjured = raw(padID(p, "Conjured"));
         for (int m = 0; m < numMacros; ++m)
             d.macro[(size_t)m] = raw(macroID(p, m));
     }
     keyParam = raw("key");          tempoParam = raw("tempo");
     sizeParam = raw("spaceSize");   toneParam = raw("spaceTone");
     outputParam = raw("output");    buildParam = raw("buildPad");
+    strengthParam = raw("conjure");
     for (int h = 0; h < numHits; ++h)
         hitParams[(size_t)h] = raw(hitID(h));
     midiLearn.loadDefault();
@@ -244,6 +260,8 @@ void OmenAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     {
         if (padOn[(size_t)p].exchange(false))
             engine.trigger(p, 1.0, settings, transport);
+        if (padAudition[(size_t)p].exchange(false))
+            engine.trigger(p, 1.0, settings, transport, true);
         if (padOff[(size_t)p].exchange(false))
             engine.release(p);
     }
@@ -287,6 +305,7 @@ void OmenAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         v.progress.store((float)engine.padProgress(p));
         v.level.store((float)engine.padLevel(p));
         v.held.store(engine.padHeld(p));
+        v.latched.store(engine.padLatched(p));
     }
     buildProgress.store((float)engine.buildProgress());
     outputPeak.store(juce::jmax(buffer.getMagnitude(0, n), outputPeak.load() * 0.9f));
@@ -297,15 +316,59 @@ void OmenAudioProcessor::loadSound(int pad, int sound)
 {
     if (!juce::isPositiveAndBelow(pad, numPads) || !juce::isPositiveAndBelow(sound, (int)sounds().size()))
         return;
-    undoManager.beginNewTransaction("Load sound");
-    for (const auto& [id, value] : valuesFor(pad, sound))
+    setPad("Load sound", valuesFor(pad, sound));
+}
+
+void OmenAudioProcessor::setPad(const juce::String& action, const std::vector<std::pair<juce::String, float>>& values)
+{
+    // Parameter changes normally reach the undo history a moment later. copyState() sends
+    // them now, so this step holds these changes and nothing else.
+    state.copyState();
+    undoManager.beginNewTransaction(action);
+    for (const auto& [id, value] : values)
         if (auto* p = state.getParameter(id))
         {
             p->beginChangeGesture();
             p->setValueNotifyingHost(p->convertTo0to1(value));
             p->endChangeGesture();
         }
+    state.copyState();
     undoManager.beginNewTransaction();
+}
+
+Strength OmenAudioProcessor::conjureStrength() const { return (Strength)juce::roundToInt(strengthParam->load()); }
+
+static juce::Identifier lockProperty(int pad) { return "locks" + juce::String(pad + 1); }
+
+juce::uint32 OmenAudioProcessor::locksFor(int pad) const
+{
+    return (juce::uint32)(int)state.state.getProperty(lockProperty(pad), 0);
+}
+
+void OmenAudioProcessor::setLocked(int pad, int which, bool locked)
+{
+    const juce::uint32 bit = 1u << which, now = locksFor(pad);
+    state.state.setProperty(lockProperty(pad), (int)(locked ? now | bit : now & ~bit), nullptr);
+}
+
+void OmenAudioProcessor::conjurePad(int pad)
+{
+    auto settings = readSettings();
+    auto& mine = settings.pads[(size_t)pad];
+    const auto locks = locksFor(pad);
+    mine = conjure(mine, conjureStrength(), locks, conjureRandom);
+    if (!isLocked(locks, lockLevel))
+        mine.levelDb = matchedLevel(settings, pad, currentTransport());
+
+    auto values = valuesFor(pad, mine);
+    values.push_back({ padID(pad, "Conjured"), (float)conjuredNumber(mine.type, conjureRandom) });
+    setPad("Conjure", values);
+
+    // An atmosphere that's being held carries on with the new sound.
+    if (mine.type == Type::atmosphere && padView[(size_t)pad].latched.load())
+        playPad(pad);
+    else
+        auditionPad(pad);
 }
 
 int OmenAudioProcessor::soundOn(int pad) const
@@ -326,6 +389,8 @@ juce::String OmenAudioProcessor::padName(int pad) const
     // Once the type is changed it isn't that sound any more.
     const auto& s = sounds()[(size_t)soundOn(pad)];
     const auto type = (Type)juce::roundToInt(padParams[(size_t)pad].type->load());
+    if (const int n = juce::roundToInt(padParams[(size_t)pad].conjured->load()); conjuredFits(n, type))
+        return conjuredName(n);
     if (type != s.settings.type)
         return juce::String("New ") + typeName(type);
     return s.name + juce::String(soundEdited(pad) ? " *" : "");

@@ -221,6 +221,7 @@ public:
     bool active() const { return on; }
     int padIndex() const { return pad; }
     bool isHeld() const { return held && on; }
+    bool isLatched() const { return isHeld() && !letGoAtLength; }
     double progress() const { return lenBeats > 0.0 ? clamp01(pos / lenBeats) : 0.0; }
     double loudness() const { return on ? level : 0.0; }
 
@@ -1093,6 +1094,8 @@ public:
 
     bool padActive(int pad) const { return find(pad) != nullptr; }
     bool padHeld(int pad) const { const auto* v = find(pad); return v != nullptr && v->isHeld(); }
+    // Held until it's let go, as opposed to playing once through.
+    bool padLatched(int pad) const { const auto* v = find(pad); return v != nullptr && v->isLatched(); }
     double padProgress(int pad) const { const auto* v = find(pad); return v == nullptr ? -1.0 : v->progress(); }
     double padLevel(int pad) const { const auto* v = find(pad); return v == nullptr ? 0.0 : v->loudness(); }
     bool isSilent() const
