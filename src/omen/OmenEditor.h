@@ -7,7 +7,7 @@
 namespace omenui
 {
 juce::Colour typeColour(mage::omen::Type);
-// The little picture of each type: a rising wedge, a fall, a burst, waves, climbing steps.
+// The little picture of each type: a rising wedge, a fall, a burst, waves, climbing steps, teeth.
 void drawTypeGlyph(juce::Graphics&, mage::omen::Type, juce::Rectangle<float>, juce::Colour);
 
 // A pad: click to play it and show its controls.
@@ -21,13 +21,14 @@ public:
     void mouseExit(const juce::MouseEvent&) override  { repaint(); }
     void refresh(bool updateName);
     void setSelected(bool s) { if (selected != s) { selected = s; repaint(); } }
+    void setDropTarget(bool d) { if (dropTarget != d) { dropTarget = d; repaint(); } }
     std::function<void()> onSelect;
 private:
     OmenAudioProcessor& processor;
     int pad;
-    bool selected = false, held = false;
+    bool selected = false, held = false, sustained = false, dropTarget = false;
     float progress = -1.0f, glow = 0.0f;
-    juce::String name;
+    juce::String name, kind;
     mage::omen::Type type = mage::omen::Type::riser;
 };
 
@@ -96,6 +97,53 @@ private:
     float glow = 0.0f;
 };
 
+// Rolls a whole transition: build, hit, drop and tail.
+class ProphecyButton final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    ProphecyButton();
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override  { repaint(); }
+    void refresh() { if (glow > 0.0f) { glow = juce::jmax(0.0f, glow - 0.05f); repaint(); } }
+    std::function<void()> onClick;
+private:
+    float glow = 0.0f;
+};
+
+// Slows everything to a stop.
+class TapeButton final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    TapeButton();
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent& e) override { if (!e.mods.isPopupMenu() && onClick) onClick(); }
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override  { repaint(); }
+    void refresh(bool dying);
+    std::function<void()> onClick;
+private:
+    float angle = 0.0f, spin = 0.0f;
+    bool active = false;
+};
+
+// Shows the audio a pad has swallowed. Drop a file on it, or click to choose one.
+class SwallowTile final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    SwallowTile();
+    void paint(juce::Graphics&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override  { repaint(); }
+    void showClip(const juce::String& n) { if (n != name) { name = n; repaint(); } }
+    std::function<void(const juce::File&)> onFile;
+private:
+    juce::String name;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
 // How far CONJURE strays. Click for the next setting.
 class StrengthTile final : public juce::Component, public juce::SettableTooltipClient
 {
@@ -110,11 +158,12 @@ private:
     juce::ParameterAttachment attachment;
 };
 
-// The little padlock on a control: CONJURE leaves it alone while it's closed.
+// The little padlock on a control: CONJURE (or PROPHECY) leaves it alone while it's closed.
 class LockButton final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    LockButton();
+    LockButton(const juce::String& openTip = "Click to lock, so CONJURE leaves this alone",
+               const juce::String& lockedTip = "Locked: CONJURE leaves this alone. Click to unlock.");
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseEnter(const juce::MouseEvent&) override { repaint(); }
@@ -123,6 +172,7 @@ public:
     bool isLocked() const { return locked; }
     std::function<void(bool)> onChange;
 private:
+    juce::String openTip, lockedTip;
     bool locked = false;
 };
 
@@ -142,12 +192,13 @@ public:
     void resized() override;
     void refresh();
     std::vector<std::pair<juce::Component*, juce::String>> learnables();
-    // Where the waveform goes (arps need a row of their own above it).
+    // Where the waveform goes (arps and swallowed sounds need a row of their own above it).
     juce::Rectangle<int> waveArea() const;
     std::function<void()> onLayoutChanged, onSaveSound, onDeleteSound;
+    std::function<void(const juce::File&)> onSwallow;
 private:
     void rebuildSoundList();
-    void showType(mage::omen::Type);
+    void showType(mage::omen::Type, mage::omen::Shape);
     juce::Component& lockable(int which);     // the control a lock belongs to
     OmenAudioProcessor& processor;
     int pad;
@@ -155,7 +206,8 @@ private:
     std::vector<juce::String> listedOwn;         // the user's sounds as last listed
     mage::ui::IconButton saveSound { mage::ui::IconButton::Icon::save, "Save this sound to your list" };
     mage::ui::IconButton deleteSound { mage::ui::IconButton::Icon::trash, "Delete this sound from your list" };
-    mage::ui::ChoicePills type, length;
+    mage::ui::ChoicePills type, length, shape;
+    SwallowTile swallow;
     mage::ui::Stepper tune, variation;
     std::array<std::unique_ptr<mage::ui::Knob>, mage::omen::numMacros> macros;
     mage::ui::Knob drive, filter, space, width, level, sub, subLength;
@@ -163,25 +215,33 @@ private:
     std::array<juce::ComboBox, 4> arpBoxes;      // synth, pattern, chord, rate
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> arpAttachments;
     mage::omen::Type shownType = mage::omen::Type::riser;
-    std::unique_ptr<juce::ParameterAttachment> typeWatcher;
+    mage::omen::Shape shownShape = mage::omen::Shape::rise;
+    bool showsSub() const;
+    std::unique_ptr<juce::ParameterAttachment> typeWatcher, shapeWatcher;
     juce::String shownName;
 };
 
-class Panel final : public juce::Component, public mage::ui::ThemeHolder
+class Panel final : public juce::Component, public mage::ui::ThemeHolder, public juce::FileDragAndDropTarget
 {
 public:
-    static constexpr int designWidth = 1180, designHeight = 790;
+    static constexpr int designWidth = 1180, designHeight = 850;
     Panel(OmenAudioProcessor&, bool standalone);
     void paint(juce::Graphics&) override;
     void paintOverChildren(juce::Graphics&) override;
     void resized() override;
     void refresh();
     void mouseDown(const juce::MouseEvent&) override;   // right-click a control: MIDI Learn
-    bool keyStateChanged(bool) override;                // standalone: 1-8 play pads, Space builds, Esc stops
+    bool keyStateChanged(bool) override;                // standalone: 1-8 play pads, Space builds, T is tape death, Esc stops
     bool keyPressed(const juce::KeyPress&) override;
     const mage::ui::Theme& getTheme() const override { return mage::ui::arcaneTheme(); }
     void selectPad(int);
     WaveView& waveView() { return wave; }
+    // Dropping audio on a pad swallows it there; anywhere else, onto the selected pad.
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void fileDragEnter(const juce::StringArray& f, int x, int y) override { fileDragMove(f, x, y); }
+    void fileDragMove(const juce::StringArray&, int x, int y) override;
+    void fileDragExit(const juce::StringArray&) override { showDropTarget(-1); }
+    void filesDropped(const juce::StringArray&, int x, int y) override;
 
 private:
     class BuildButton final : public juce::Component, public juce::SettableTooltipClient
@@ -197,6 +257,9 @@ private:
         float progress = -1.0f;
     };
 
+    int padUnder(int x, int y) const;
+    void showDropTarget(int pad);
+    void swallowFile(int pad, const juce::File&);
     void rebuildPresetList();
     void savePresetDialog();
     void saveSoundDialog(int pad);
@@ -212,8 +275,8 @@ private:
     juce::Rectangle<int> midiBadgeArea(const juce::Component&) const;
     juce::Rectangle<int> padArea() const     { return { 24, 104, 384, 520 }; }
     juce::Rectangle<int> controlArea() const { return { 424, 104, 732, 520 }; }
-    juce::Rectangle<int> buildArea() const   { return { 24, 640, 732, 126 }; }
-    juce::Rectangle<int> spaceArea() const   { return { 772, 640, 384, 126 }; }
+    juce::Rectangle<int> buildArea() const   { return { 24, 640, 732, 186 }; }
+    juce::Rectangle<int> spaceArea() const   { return { 772, 640, 384, 186 }; }
 
     OmenAudioProcessor& processor;
     bool standalone;
@@ -225,8 +288,11 @@ private:
     ConjureButton conjure;
     StrengthTile strength;
     BuildButton build;
+    ProphecyButton prophecy;
+    TapeButton tape;
     juce::TextButton stop { "STOP" };
-    juce::ComboBox buildPad;
+    juce::ComboBox buildPad, stutter, tapeBuild, silence, tapeLength;
+    std::array<std::unique_ptr<LockButton>, mage::omen::numRoles> keep;
     std::array<juce::ComboBox, mage::omen::numHits> hits;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> comboAttachments;
     mage::ui::Stepper key, tempo;
@@ -244,7 +310,7 @@ private:
     std::unique_ptr<juce::AlertWindow> saveDialog;       // kit or sound
     juce::String shownPreset;
     bool shownModified = false;
-    std::array<bool, mage::omen::numPads + 2> keyDown {};
+    std::array<bool, mage::omen::numPads + 3> keyDown {};
 
     std::vector<std::pair<juce::Component*, juce::String>> learnables;
     juce::String highlightParam, flashParam;

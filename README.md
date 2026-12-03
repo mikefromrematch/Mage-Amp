@@ -21,11 +21,20 @@ Input (ch 1) → Noise Gate (pre or post) → Octave → [4x oversampled: Drive 
 Six factory presets are built in. User presets are saved as `.magepreset` files in `~/Documents/MAGE/Presets`.
 
 ## MAGE Omen
-A cinematic FX instrument: risers, drops, impacts, atmospheres and arps, all synthesised (no samples). Put it on an
-instrument track.
+A cinematic FX instrument: risers, drops, impacts, atmospheres and arps, all synthesised, plus Swallow, which makes
+them out of your own audio. Put it on an instrument track.
 - Eight pads play from MIDI notes C1 to G1 (36-43, with C3 as middle C). Their lengths are in beats and bars, so a
   2-bar riser started two bars early peaks exactly on the downbeat.
-- **Build & Hit** (note G#1, 44) plays one pad and lands up to two others on its peak.
+- **Build & Hit** (note G#1, 44) plays one pad and lands up to three others on its peak. **STUTTER** chops the end of the build
+  into faster and faster repeats. **SILENCE** cuts everything, reverb included, just before the hits, and the build peaks at
+  the cut. **TAPE DEATH** there is OFF, INTO HIT (the build slows to a stop just as the hits land) or ON HIT (the hits land,
+  then everything slows to a stop). All three only apply to Build & Hit.
+- **PROPHECY** rolls a whole transition at CONJURE's strength and plays it: a build, an impact, a sub drop and a tail. Closed
+  padlocks keep parts as they are. It's one undo step.
+- **TAPE DEATH** (note A1, 45) slows everything Omen is playing to a stop. The box under it sets how long that takes, in Build & Hit too.
+- **Swallow**: drop an audio file on a pad. RISE, HIT, HOLD and DIE (slows to a stop like a tape) set what it becomes. Omen uses the first 12 seconds after any silence. It keeps its own pitch (use TUNE);
+  only the sub follows KEY. The audio is stored inside the session; saved sounds and kits keep it in
+  `~/Documents/MAGE/Omen Samples`, so copy that folder along with them.
 - **Arps** build to the peak like risers: pick a synth, pattern, chord and speed. SPEED UP doubles the notes on the grid.
 - Drops and impacts have **SUB** and **SUB LENGTH**: a clean mono sub on the key note that skips the drive, filter and
   reverb. When two pads' subs overlap, one plays at a time so they can't cancel out.
@@ -36,10 +45,10 @@ instrument track.
   Deleting a saved sound doesn't change the pads, kits or sessions that use it.
 - Everything pitched follows KEY. Kits (`~/Documents/MAGE/Omen Kits`) don't change KEY or TEMPO.
 - Drag a WAV straight to a DAW track; renders are kept in `~/Documents/MAGE/Omen Renders`.
-- In the standalone app, keys 1-8 play the pads, Space is Build & Hit and Esc stops.
+- In the standalone app, keys 1-8 play the pads, Space is Build & Hit, T is Tape Death and Esc stops.
 
 Code: `src/omen/OmenDSP.h` (the engine, no JUCE), `OmenSounds.h` (built-in sounds and kits), `OmenConjure.h` (new versions
-of sounds), `OmenRender.h` (offline rendering, shared by the waveform view and WAV export).
+of sounds), `OmenProphecy.h` (whole transitions), `OmenClips.h` (the user's audio), `OmenRender.h` (offline rendering, shared by the waveform view and WAV export).
 
 ## Build locally
 Install CMake and Xcode Command Line Tools, then:

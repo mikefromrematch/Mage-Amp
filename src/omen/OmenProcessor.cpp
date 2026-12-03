@@ -35,7 +35,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     {
         const auto& first = sounds()[(size_t)soundIndex(kits()[0].pads[(size_t)p])].settings;
         const String n = "Pad " + String(p + 1) + " ";
-        choice(padID(p, "Type"), n + "Type", { "Riser", "Drop", "Impact", "Atmos", "Arp" }, (int)first.type);
+        choice(padID(p, "Type"), n + "Type", { "Riser", "Drop", "Impact", "Atmos", "Arp", "Swallow" }, (int)first.type);
         choice(padID(p, "Length"), n + "Length", { "1 Beat", "2 Beats", "1 Bar", "2 Bars", "4 Bars", "8 Bars" }, first.length);
         layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "Tune"), 1 }, n + "Tune", -24, 24, first.tune,
             AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) { return (v > 0 ? "+" : "") + String(v); })));
@@ -80,6 +80,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add(std::make_unique<AudioParameterChoice>(ParameterID { "conjure", 1 }, "Conjure Strength", StringArray { "Subtle", "Bold", "Wild" }, 1,
         AudioParameterChoiceAttributes().withAutomatable(false)));
     ranged("output", "Output", { -36.0f, 12.0f }, 0.0f, db);
+    // Off, or how a sound always was, unless a session or kit says otherwise: older ones don't have these.
+    for (int p = 0; p < numPads; ++p)
+        choice(padID(p, "Shape"), "Pad " + String(p + 1) + " Shape", { "Rise", "Hit", "Hold", "Die" }, 0);
+    choice("silence", "Silence", { "Off", "1/4 Beat", "1/2 Beat", "1 Beat", "2 Beats" }, 0);
+    choice("stutter", "Stutter", { "Off", "1 Beat", "1 Bar", "2 Bars" }, 0);
+    choice("tapeLength", "Tape Death", { "1 Beat", "2 Beats", "1 Bar", "2 Bars" }, 2);
+    choice("tapeBuild", "Tape Death in Build", { "Off", "Into Hit", "On Hit" }, 0);
     return layout;
 }
 
@@ -91,7 +98,7 @@ static std::vector<std::pair<juce::String, float>> valuesFor(int p, const PadSet
         { padID(p, "Space"), s.space }, { padID(p, "Width"), s.width }, { padID(p, "Level"), s.levelDb },
         { padID(p, "Sub"), s.sub }, { padID(p, "SubLength"), s.subSeconds }, { padID(p, "ArpSynth"), (float)s.arpSynth },
         { padID(p, "ArpPattern"), (float)s.arpPattern }, { padID(p, "ArpChord"), (float)s.arpChord },
-        { padID(p, "ArpRate"), (float)s.arpRate } };
+        { padID(p, "ArpRate"), (float)s.arpRate }, { padID(p, "Shape"), (float)s.shape } };
     for (int m = 0; m < numMacros; ++m)
         v.push_back({ macroID(p, m), s.macro[(size_t)m] });
     return v;
@@ -119,12 +126,16 @@ std::vector<PresetManager::Factory> factoryKits()
         f.values.push_back({ "buildPad", (float)kit.buildPad });
         for (int h = 0; h < numHits; ++h)
             f.values.push_back({ hitID(h), (float)(kit.hitPads[(size_t)h] + 1) });
+        f.values.push_back({ "silence", (float)kit.silence });
+        f.values.push_back({ "stutter", (float)kit.stutter });
+        f.values.push_back({ "tapeBuild", (float)kit.tapeBuild });
         out.push_back(std::move(f));
     }
     return out;
 }
 } // namespace mage::omen
 
+static juce::Identifier clipProperty(int pad) { return "clip" + juce::String(pad + 1); }
 static juce::Identifier ownNameProperty(int number) { return "soundName" + juce::String(number); }
 
 OmenAudioProcessor::OmenAudioProcessor()
@@ -137,7 +148,7 @@ OmenAudioProcessor::OmenAudioProcessor()
     presets.excludeFromPresets("key");
     presets.excludeFromPresets("tempo");
     presets.excludeFromPresets("conjure");
-    // Kits bring along the names of the user's own sounds in them.
+    // Kits bring along the names of the user's own sounds in them, and the audio they swallowed.
     presets.setExtraState({ {}, "SoundNames",
         [this]() -> std::unique_ptr<juce::XmlElement>
         {
@@ -149,14 +160,34 @@ OmenAudioProcessor::OmenAudioProcessor()
                     e->setAttribute("number", soundNumber(p));
                     e->setAttribute("name", name);
                 }
+            for (int p = 0; p < numPads; ++p)
+                if (const auto* clip = storedClip(p); clip != nullptr && readSettings().pads[(size_t)p].type == Type::swallow)
+                {
+                    ClipLibrary::keepInFolder(*clip);
+                    auto* e = xml->createNewChildElement("Clip");
+                    e->setAttribute("pad", p + 1);
+                    e->setAttribute("id", clip->id);
+                    e->setAttribute("name", clip->name);
+                }
             return xml;
         },
         [this](const juce::XmlElement& xml)
         {
             for (auto* e : xml.getChildWithTagNameIterator("Sound"))
                 state.state.setProperty(ownNameProperty(e->getIntAttribute("number")), e->getStringAttribute("name"), nullptr);
+            for (auto* e : xml.getChildWithTagNameIterator("Clip"))
+                if (const int p = e->getIntAttribute("pad") - 1; juce::isPositiveAndBelow(p, numPads))
+                    if (const auto* clip = library.find(e->getStringAttribute("id"), e->getStringAttribute("name")))
+                        state.state.setProperty(clipProperty(p), clip->id, &undoManager);
         },
-        {} });
+        [this]
+        {
+            juce::String s;
+            for (int p = 0; p < numPads; ++p)
+                if (const auto* clip = padClip[(size_t)p].load(); clip != nullptr && juce::roundToInt(padParams[(size_t)p].type->load()) == (int)Type::swallow)
+                    s << p << '=' << state.state.getProperty(clipProperty(p)).toString() << ';';
+            return s;
+        } });
     rescanOwnSounds();
     conjureRandom.seed((uint32_t)juce::Random::getSystemRandom().nextInt());
 
@@ -172,18 +203,22 @@ OmenAudioProcessor::OmenAudioProcessor()
         d.sub = raw(padID(p, "Sub"));             d.subLength = raw(padID(p, "SubLength"));
         d.arpSynth = raw(padID(p, "ArpSynth"));   d.arpPattern = raw(padID(p, "ArpPattern"));
         d.arpChord = raw(padID(p, "ArpChord"));   d.arpRate = raw(padID(p, "ArpRate"));
-        d.conjured = raw(padID(p, "Conjured"));
+        d.conjured = raw(padID(p, "Conjured"));   d.shape = raw(padID(p, "Shape"));
         for (int m = 0; m < numMacros; ++m)
             d.macro[(size_t)m] = raw(macroID(p, m));
     }
     keyParam = raw("key");          tempoParam = raw("tempo");
     sizeParam = raw("spaceSize");   toneParam = raw("spaceTone");
     outputParam = raw("output");    buildParam = raw("buildPad");
-    strengthParam = raw("conjure");
+    strengthParam = raw("conjure"); tapeParam = raw("tapeLength"); tapeBuildParam = raw("tapeBuild");
+    silenceParam = raw("silence");  stutterParam = raw("stutter");
     for (int h = 0; h < numHits; ++h)
         hitParams[(size_t)h] = raw(hitID(h));
     midiLearn.loadDefault();
+    state.state.addListener(this);
 }
+
+OmenAudioProcessor::~OmenAudioProcessor() { state.state.removeListener(this); }
 
 bool OmenAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 {
@@ -223,6 +258,8 @@ Settings OmenAudioProcessor::readSettings() const
         to.arpPattern = i(from.arpPattern);
         to.arpChord = i(from.arpChord);
         to.arpRate = i(from.arpRate);
+        to.shape = (Shape)i(from.shape);
+        to.clip = padClip[(size_t)p].load(std::memory_order_acquire);
     }
     s.key = i(keyParam);
     s.spaceSize = f(sizeParam);
@@ -231,6 +268,10 @@ Settings OmenAudioProcessor::readSettings() const
     s.buildPad = i(buildParam);
     for (size_t h = 0; h < numHits; ++h)
         s.hitPads[h] = i(hitParams[h]) - 1;
+    s.silence = i(silenceParam);
+    s.stutter = i(stutterParam);
+    s.tapeLength = i(tapeParam);
+    s.tapeBuild = (TapeBuild)i(tapeBuildParam);
     return s;
 }
 
@@ -290,6 +331,8 @@ void OmenAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     }
     if (buildOn.exchange(false))
         engine.startBuild(1.0, settings, transport);
+    if (tapeOn.exchange(false))
+        engine.startTapeDeath(settings, transport);
 
     auto* L = buffer.getWritePointer(0);
     auto* R = buffer.getWritePointer(1);
@@ -308,6 +351,8 @@ void OmenAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
             const int note = msg.getNoteNumber();
             if (note == buildNote)
                 engine.startBuild(msg.getFloatVelocity(), settings, transport);
+            else if (note == tapeNote)
+                engine.startTapeDeath(settings, transport);
             else
                 engine.trigger(note - firstNote, msg.getFloatVelocity(), settings, transport);
         }
@@ -331,6 +376,7 @@ void OmenAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         v.latched.store(engine.padLatched(p));
     }
     buildProgress.store((float)engine.buildProgress());
+    tapeDying.store(engine.isDying());
     outputPeak.store(juce::jmax(buffer.getMagnitude(0, n), outputPeak.load() * 0.9f));
 }
 
@@ -342,7 +388,8 @@ void OmenAudioProcessor::loadSound(int pad, int sound)
     setPad("Load sound", valuesFor(pad, sound));
 }
 
-void OmenAudioProcessor::setPad(const juce::String& action, const std::vector<std::pair<juce::String, float>>& values)
+void OmenAudioProcessor::setPad(const juce::String& action, const std::vector<std::pair<juce::String, float>>& values,
+                                int clipPad, const StoredClip* clip)
 {
     // Parameter changes normally reach the undo history a moment later. copyState() sends
     // them now, so this step holds these changes and nothing else.
@@ -355,6 +402,8 @@ void OmenAudioProcessor::setPad(const juce::String& action, const std::vector<st
             p->setValueNotifyingHost(p->convertTo0to1(value));
             p->endChangeGesture();
         }
+    if (clip != nullptr)
+        state.state.setProperty(clipProperty(clipPad), clip->id, &undoManager);
     state.copyState();
     undoManager.beginNewTransaction();
 }
@@ -386,7 +435,7 @@ void OmenAudioProcessor::rescanOwnSounds()
         const auto xml = juce::XmlDocument::parse(file);
         if (xml == nullptr || !xml->hasTagName("MAGEOmenSound"))
             continue;
-        OwnSound s { file.getFileNameWithoutExtension(), Type::riser, {} };
+        OwnSound s { file.getFileNameWithoutExtension(), Type::riser, {}, xml->getStringAttribute("clip"), xml->getStringAttribute("clipName") };
         for (const auto& [id, standard] : valuesFor(0, PadSettings {}))
         {
             const auto what = id.substring(2);
@@ -414,14 +463,14 @@ int OmenAudioProcessor::soundNumber(int pad) const { return juce::roundToInt(pad
 
 juce::String OmenAudioProcessor::ownNameFor(int number) const
 {
-    return number > maxConjured ? state.state.getProperty(ownNameProperty(number)).toString() : juce::String();
+    return isOwnNumber(number) ? state.state.getProperty(ownNameProperty(number)).toString() : juce::String();
 }
 
 const OmenAudioProcessor::OwnSound* OmenAudioProcessor::ownSoundOn(int pad) const
 {
     const int number = soundNumber(pad);
     const auto type = (Type)juce::roundToInt(padParams[(size_t)pad].type->load());
-    if (const auto name = ownNameFor(number); name.isNotEmpty() && conjuredFits(number, type))
+    if (const auto name = ownNameFor(number); name.isNotEmpty() && numberFits(number, type))
         if (const auto* s = findOwnSound(name); s != nullptr && s->type == type)
             return s;
     return nullptr;
@@ -440,7 +489,7 @@ void OmenAudioProcessor::loadOwnSound(int pad, const juce::String& name)
     for (const auto& [what, value] : s->values)
         values.push_back({ "p" + juce::String(pad + 1) + what, value });
     values.push_back({ padID(pad, "Conjured"), (float)number });
-    setPad("Load sound", values);
+    setPad("Load sound", values, pad, s->type == Type::swallow ? library.find(s->clip, s->clipName) : nullptr);
 }
 
 bool OmenAudioProcessor::saveOwnSound(int pad, const juce::String& rawName)
@@ -460,6 +509,13 @@ bool OmenAudioProcessor::saveOwnSound(int pad, const juce::String& rawName)
         auto* e = xml.createNewChildElement("Param");
         e->setAttribute("id", id.substring(2));
         e->setAttribute("value", value);
+    }
+    if (const auto* clip = storedClip(pad); clip != nullptr && settings.type == Type::swallow)
+    {
+        if (!ClipLibrary::keepInFolder(*clip))
+            return false;
+        xml.setAttribute("clip", clip->id);
+        xml.setAttribute("clipName", clip->name);
     }
     if (!ownSoundFolder().createDirectory() || !xml.writeTo(ownSoundFolder().getChildFile(name + ownSoundExtension)))
         return false;
@@ -501,7 +557,8 @@ void OmenAudioProcessor::conjurePad(int pad)
     auto& mine = settings.pads[(size_t)pad];
     const auto locks = locksFor(pad);
     mine = conjure(mine, conjureStrength(), locks, conjureRandom);
-    if (!isLocked(locks, lockLevel))
+    const bool silent = mine.type == Type::swallow && mine.clip == nullptr;
+    if (!isLocked(locks, lockLevel) && !silent)
         mine.levelDb = matchedLevel(settings, pad, currentTransport());
 
     auto values = valuesFor(pad, mine);
@@ -509,10 +566,114 @@ void OmenAudioProcessor::conjurePad(int pad)
     setPad("Conjure", values);
 
     // An atmosphere that's being held carries on with the new sound.
-    if (mine.type == Type::atmosphere && padView[(size_t)pad].latched.load())
+    if (holdsOn(mine) && padView[(size_t)pad].latched.load())
         playPad(pad);
     else
         auditionPad(pad);
+}
+
+juce::uint32 OmenAudioProcessor::keptParts() const { return (juce::uint32)(int)state.state.getProperty("keptParts", 0); }
+
+void OmenAudioProcessor::setPartKept(int role, bool kept)
+{
+    const juce::uint32 bit = 1u << role, now = keptParts();
+    state.state.setProperty("keptParts", (int)(kept ? now | bit : now & ~bit), nullptr);
+}
+
+void OmenAudioProcessor::prophesy()
+{
+    if (keptParts() == (1u << numRoles) - 1u)               // nothing is allowed to change
+    {
+        playBuild();
+        return;
+    }
+    std::array<juce::uint32, numPads> locks {};
+    for (int p = 0; p < numPads; ++p)
+        locks[(size_t)p] = locksFor(p);
+    const auto now = readSettings();
+    auto roll = mage::omen::prophesy(now, conjureStrength(), keptParts(), locks, conjureRandom);
+    auto& s = roll.settings;
+
+    std::vector<std::pair<juce::String, float>> values;
+    const int family = anyWord(conjureRandom);              // they share a first name
+    for (const int pad : roll.pads)
+    {
+        if (pad < 0)
+            continue;
+        auto& mine = s.pads[(size_t)pad];
+        const auto& was = now.pads[(size_t)pad];
+        const bool sameKind = mine.type == was.type && (!hasShape(mine.type) || mine.shape == was.shape);
+        if (!(sameKind && isLocked(locks[(size_t)pad], lockLevel)))
+            mine.levelDb = matchedLevel(s, pad, currentTransport());
+        for (auto& v : valuesFor(pad, mine))
+            values.push_back(v);
+        values.push_back({ padID(pad, "Conjured"), (float)conjuredNumber(mine.type, family, anyWord(conjureRandom)) });
+    }
+    values.push_back({ "buildPad", (float)s.buildPad });
+    for (int h = 0; h < numHits; ++h)
+        values.push_back({ hitID(h), (float)(s.hitPads[(size_t)h] + 1) });
+    values.push_back({ "spaceSize", s.spaceSize });
+    values.push_back({ "spaceTone", s.spaceTone });
+    setPad("Prophecy", values);
+    playBuild();
+}
+
+// ---------------------------------------------------------------------------
+const StoredClip* OmenAudioProcessor::storedClip(int pad) const
+{
+    return library.find(state.state.getProperty(clipProperty(pad)).toString());
+}
+
+void OmenAudioProcessor::syncClips()
+{
+    for (int p = 0; p < numPads; ++p)
+    {
+        const auto* clip = storedClip(p);
+        padClip[(size_t)p].store(clip != nullptr ? &clip->audio : nullptr, std::memory_order_release);
+    }
+}
+
+void OmenAudioProcessor::valueTreePropertyChanged(juce::ValueTree& tree, const juce::Identifier& property)
+{
+    if (tree == state.state && property.toString().startsWith("clip"))
+        syncClips();
+}
+
+juce::String OmenAudioProcessor::clipName(int pad) const
+{
+    const auto* clip = storedClip(pad);
+    return clip == nullptr ? juce::String() : clip->name.isEmpty() ? juce::String("Audio") : clip->name;
+}
+
+juce::String OmenAudioProcessor::swallowFile(int pad, const juce::File& file)
+{
+    juce::String problem;
+    const auto* clip = library.import(file, problem);
+    if (clip == nullptr)
+        return problem;
+
+    auto settings = readSettings();
+    auto& mine = settings.pads[(size_t)pad];
+    const auto was = mine;
+    std::vector<std::pair<juce::String, float>> values;
+    if (was.type != Type::swallow)
+    {
+        // Start with a treatment that does the same job as the sound it replaces.
+        const int sound = soundIndex(risesToPeak(was) ? "Devour" : holdsOn(was) ? "Frozen Moment" : "Spit Out");
+        mine = sounds()[(size_t)sound].settings;
+        if (was.type != Type::impact)
+            mine.length = was.length;
+        values.push_back({ padID(pad, "Sound"), (float)sound });
+        values.push_back({ padID(pad, "Conjured"), 0.0f });
+    }
+    mine.clip = &clip->audio;
+    if (was.type != Type::swallow || !isLocked(locksFor(pad), lockLevel))
+        mine.levelDb = matchedLevel(settings, pad, currentTransport());
+    for (auto& v : valuesFor(pad, mine))
+        values.push_back(v);
+    setPad("Swallow", values, pad, clip);
+    auditionPad(pad);
+    return {};
 }
 
 int OmenAudioProcessor::soundOn(int pad) const
@@ -522,8 +683,12 @@ int OmenAudioProcessor::soundOn(int pad) const
 
 bool OmenAudioProcessor::soundEdited(int pad) const
 {
+    // A swallowed sound's level is set to suit its audio, and its length to suit the song.
+    const bool swallowed = juce::roundToInt(padParams[(size_t)pad].type->load()) == (int)Type::swallow;
     for (const auto& [id, value] : valuesFor(pad, soundOn(pad)))
-        if (auto* p = state.getParameter(id); p != nullptr && std::abs(p->getValue() - p->convertTo0to1(value)) > 0.002f)
+        if (swallowed && (id == padID(pad, "Level") || id == padID(pad, "Length")))
+            continue;
+        else if (auto* p = state.getParameter(id); p != nullptr && std::abs(p->getValue() - p->convertTo0to1(value)) > 0.002f)
             return true;
     return false;
 }
@@ -533,9 +698,9 @@ juce::String OmenAudioProcessor::padName(int pad) const
     // Once the type is changed it isn't that sound any more.
     const auto& s = sounds()[(size_t)soundOn(pad)];
     const auto type = (Type)juce::roundToInt(padParams[(size_t)pad].type->load());
-    if (const int n = soundNumber(pad); conjuredFits(n, type))
+    if (const int n = soundNumber(pad); numberFits(n, type))
     {
-        if (n <= maxConjured)
+        if (!isOwnNumber(n))
             return conjuredName(n);
         if (const auto name = ownNameFor(n); name.isNotEmpty())
         {
@@ -544,6 +709,8 @@ juce::String OmenAudioProcessor::padName(int pad) const
                 for (const auto& [what, value] : saved->values)
                     if (auto* p = state.getParameter("p" + juce::String(pad + 1) + what))
                         edited = edited || std::abs(p->getValue() - p->convertTo0to1(value)) > 0.002f;
+            if (const auto* saved = ownSoundOn(pad); saved != nullptr && saved->clip.isNotEmpty())
+                edited = edited || saved->clip != state.state.getProperty(clipProperty(pad)).toString();
             return name + (edited ? " *" : "");
         }
     }
@@ -557,6 +724,14 @@ void OmenAudioProcessor::getStateInformation(juce::MemoryBlock& data)
     auto tree = state.copyState();
     tree.removeChild(tree.getChildWithName(mage::MidiLearn::treeType), nullptr);
     tree.appendChild(midiLearn.toValueTree(), nullptr);
+    // The audio on the pads travels with the session.
+    juce::ValueTree clips("Clips");
+    juce::StringArray done;
+    for (int p = 0; p < numPads; ++p)
+        if (const auto* clip = storedClip(p); clip != nullptr && done.addIfNotAlreadyThere(clip->id))
+            clips.appendChild({ "Clip", { { "name", clip->name }, { "data", clip->base64 } } }, nullptr);
+    if (clips.getNumChildren() > 0)
+        tree.appendChild(clips, nullptr);
     if (auto xml = tree.createXml())
         copyXmlToBinary(*xml, data);
 }
@@ -573,7 +748,14 @@ void OmenAudioProcessor::setStateInformation(const void* data, int size)
             midiLearn.fromValueTree(map);
             tree.removeChild(map, nullptr);
         }
+        if (const auto clips = tree.getChildWithName("Clips"); clips.isValid())
+        {
+            for (const auto& c : clips)
+                library.addFromBase64(c.getProperty("name").toString(), c.getProperty("data").toString());
+            tree.removeChild(clips, nullptr);
+        }
         state.replaceState(tree);
+        syncClips();
     }
 }
 
