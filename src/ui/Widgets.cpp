@@ -721,7 +721,11 @@ void ChoicePills::paint(juce::Graphics& g)
         g.setColour(selected ? accent : colours::dim.brighter(0.25f));
         g.drawRoundedRectangle(r, h * 0.5f, 1.2f);
         g.setColour(selected ? accent : colours::muted);
-        g.setFont(font(juce::jmin(12.0f, h * 0.46f), true, 0.1f));
+        // Smaller only if the word wouldn't fit its pill.
+        auto f = font(juce::jmin(12.0f, h * 0.46f), true, 0.1f);
+        if (const float needs = juce::GlyphArrangement::getStringWidth(f, labels[i]), room = r.getWidth() - 4.0f; needs > room)
+            f = f.withHeight(f.getHeight() * juce::jmax(0.7f, room / needs));
+        g.setFont(f);
         g.drawText(labels[i], r, juce::Justification::centred, false);
     }
 }

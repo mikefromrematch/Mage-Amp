@@ -15,6 +15,8 @@ juce::Colour typeColour(Type t)
         case Type::drop:   return th.violet;
         case Type::impact: return th.pink;
         case Type::arp:    return juce::Colour(0xff6dffc0);
+        case Type::voice:  return juce::Colour(0xffffb454);
+        case Type::swallow: return juce::Colour(0xffff5a5a);
         case Type::atmosphere: break;
     }
     return th.blue;
@@ -60,6 +62,27 @@ void drawTypeGlyph(juce::Graphics& g, Type t, juce::Rectangle<float> r, juce::Co
                 p.lineTo(at(x + 0.13f, y));
             }
             break;
+        case Type::voice:
+            // An open mouth.
+            p.startNewSubPath(at(0.06f, 0.46f));
+            p.cubicTo(at(0.28f, 0.10f), at(0.40f, 0.10f), at(0.50f, 0.20f));
+            p.cubicTo(at(0.60f, 0.10f), at(0.72f, 0.10f), at(0.94f, 0.46f));
+            p.cubicTo(at(0.76f, 1.02f), at(0.24f, 1.02f), at(0.06f, 0.46f));
+            p.closeSubPath();
+            p.startNewSubPath(at(0.24f, 0.46f));
+            p.cubicTo(at(0.38f, 0.30f), at(0.62f, 0.30f), at(0.76f, 0.46f));
+            p.cubicTo(at(0.64f, 0.80f), at(0.36f, 0.80f), at(0.24f, 0.46f));
+            p.closeSubPath();
+            break;
+        case Type::swallow:
+            // Two rows of teeth, about to close.
+            for (int row = 0; row < 2; ++row)
+                for (int i = 0; i <= 6; ++i)
+                {
+                    const float y = row == 0 ? (i % 2 ? 0.44f : 0.10f) : (i % 2 ? 0.56f : 0.90f), x = 0.04f + 0.92f * (float)i / 6.0f;
+                    i == 0 ? p.startNewSubPath(at(x, y)) : p.lineTo(at(x, y));
+                }
+            break;
         case Type::atmosphere:
             for (int i = 0; i < 3; ++i)
             {
@@ -77,7 +100,7 @@ void drawTypeGlyph(juce::Graphics& g, Type t, juce::Rectangle<float> r, juce::Co
 PadButton::PadButton(OmenAudioProcessor& p, int index) : processor(p), pad(index)
 {
     setMouseCursor(juce::MouseCursor::PointingHandCursor);
-    setTooltip("Click to play (an atmosphere keeps going until you click it again). Right-click to select without playing. MIDI note "
+    setTooltip("Click to play (an atmosphere, or anything set to HOLD, keeps going until you click it again). Right-click to select without playing. MIDI note "
                + noteName(firstNote + pad));
     refresh(true);
 }
@@ -88,7 +111,7 @@ void PadButton::mouseDown(const juce::MouseEvent& e)
         onSelect();
     if (e.mods.isPopupMenu())
         return;
-    if (type == Type::atmosphere && processor.padView[(size_t)pad].held.load())
+    if (sustained && processor.padView[(size_t)pad].held.load())
         processor.releasePad(pad);
     else
         processor.playPad(pad);
@@ -107,10 +130,17 @@ void PadButton::refresh(bool updateName)
     if (updateName)
     {
         const auto newName = processor.padName(pad);
-        const auto newType = processor.readSettings().pads[(size_t)pad].type;
-        dirty = dirty || newName != name || newType != type;
+        const auto settings = processor.readSettings().pads[(size_t)pad];
+        auto newKind = juce::String(typeName(settings.type)).toUpperCase();
+        if (hasShape(settings.type))
+            newKind << "  " << juce::String(shapeName(settings.shape)).toUpperCase();
+        if (settings.type == Type::swallow && settings.clip == nullptr)
+            newKind = "DROP AUDIO HERE";
+        dirty = dirty || newName != name || settings.type != type || newKind != kind;
         name = newName;
-        type = newType;
+        type = settings.type;
+        kind = newKind;
+        sustained = holdsOn(settings);
     }
     if (dirty)
         repaint();
@@ -136,6 +166,14 @@ void PadButton::paint(juce::Graphics& g)
     g.setColour(c.withAlpha(selected ? 1.0f : isMouseOver() ? 0.75f : 0.38f));
     g.drawRoundedRectangle(r, 12.0f, selected ? 2.0f : 1.2f);
 
+    if (dropTarget)
+    {
+        g.setColour(typeColour(Type::swallow).withAlpha(0.22f));
+        g.fillRoundedRectangle(r, 12.0f);
+        g.setColour(typeColour(Type::swallow));
+        g.drawRoundedRectangle(r, 12.0f, 3.0f);
+    }
+
     auto in = r.reduced(14.0f, 11.0f);
     auto top = in.removeFromTop(38.0f);
     drawTypeGlyph(g, type, top.removeFromLeft(44.0f), c.withAlpha(playing || selected ? 1.0f : 0.8f));
@@ -154,7 +192,7 @@ void PadButton::paint(juce::Graphics& g)
     in.removeFromBottom(7.0f);
     g.setFont(font(9.5f, true, 0.18f));
     g.setColour(c.withAlpha(0.85f));
-    g.drawText(juce::String(typeName(type)).toUpperCase(), in.removeFromBottom(13.0f), juce::Justification::centredLeft, false);
+    g.drawText(kind, in.removeFromBottom(13.0f), juce::Justification::centredLeft, false);
     g.setFont(font(15.0f, true, 0.02f));
     g.setColour(ivory);
     g.drawFittedText(name, in.removeFromBottom(21.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
@@ -193,7 +231,8 @@ void WaveView::refresh()
         << juce::String(t.bpm, 1) << ' ' << t.beatsPerBar << ' ' << s.spaceSize << ' ' << s.spaceTone << ' ' << s.outputDb;
     for (float v : k.macro) now << ' ' << v;
     for (float v : { k.drive, k.filterHz, k.space, k.width, k.levelDb, k.sub, k.subSeconds }) now << ' ' << v;
-    for (int v : { k.arpSynth, k.arpPattern, k.arpChord, k.arpRate }) now << ' ' << v;
+    for (int v : { k.arpSynth, k.arpPattern, k.arpChord, k.arpRate, (int)k.shape }) now << ' ' << v;
+    now << ' ' << (juce::int64)(juce::pointer_sized_int)k.clip;
 
     const auto ms = juce::Time::getMillisecondCounter();
     if (now != signature)
@@ -292,7 +331,17 @@ void WaveView::paint(juce::Graphics& g)
     const auto& k = settings.pads[(size_t)pad];
     const auto c = typeColour(k.type);
 
-    if (!shown.peaks.empty())
+    if (k.type == Type::swallow && k.clip == nullptr)
+    {
+        g.setColour(ivory);
+        g.setFont(font(16.0f, true, 0.06f));
+        g.drawText("DROP AUDIO HERE", r.withTrimmedBottom(r.getHeight() * 0.5f), juce::Justification::centredBottom, false);
+        g.setColour(muted);
+        g.setFont(font(12.0f, false, 0.02f));
+        g.drawFittedText("A guitar chord, a scream, a snare, the last bar of your song. Omen turns it into this pad's sound.",
+                         r.withTrimmedTop(r.getHeight() * 0.5f + 4.0f).reduced(30.0f, 0.0f).toNearestInt(), juce::Justification::centredTop, 2, 0.9f);
+    }
+    else if (!shown.peaks.empty())
     {
         const auto in = r.reduced(10.0f, 8.0f);
         const auto xAt = [&](double sec) { return in.getX() + (float)(sec / shown.seconds) * in.getWidth(); };
@@ -317,20 +366,20 @@ void WaveView::paint(juce::Graphics& g)
         for (int i = 0; i < n; ++i)      wave.lineTo(in.getX() + in.getWidth() * (float)i / (float)(n - 1), mid - y(i));
         for (int i = n - 1; i >= 0; --i) wave.lineTo(in.getX() + in.getWidth() * (float)i / (float)(n - 1), mid + y(i));
         wave.closeSubPath();
-        juce::ColourGradient fill(c.withAlpha(0.95f), in.getX(), mid, (k.type == Type::impact ? violet : pink).withAlpha(0.9f), in.getRight(), mid, false);
-        if (k.type == Type::atmosphere || k.type == Type::drop)
+        juce::ColourGradient fill(c.withAlpha(0.95f), in.getX(), mid, (isHit(k) ? violet : pink).withAlpha(0.9f), in.getRight(), mid, false);
+        if (holdsOn(k) || k.type == Type::drop)
             fill = juce::ColourGradient(c.withAlpha(0.95f), in.getX(), mid, cyan.withAlpha(0.75f), in.getRight(), mid, false);
         g.setGradientFill(fill);
         g.fillPath(wave);
 
         // Where LENGTH is up.
-        if (k.type != Type::impact)
+        if (!isHit(k))
         {
             const float x = xAt(shown.peakSeconds);
             g.setColour(ivory.withAlpha(0.85f));
             const float dash[] { 4.0f, 3.0f };
             g.drawDashedLine({ x, in.getY(), x, in.getBottom() }, dash, 2, 1.2f);
-            const juce::String label = k.type == Type::riser || k.type == Type::arp ? "PEAK" : k.type == Type::drop ? "LANDS" : "LET GO";
+            const juce::String label = risesToPeak(k) ? "PEAK" : k.type == Type::drop ? "LANDS" : holdsOn(k) ? "LET GO" : "STOPS";
             g.setFont(font(9.5f, true, 0.14f));
             const bool leftSide = x > in.getX() + 60.0f;
             g.drawText(label, juce::Rectangle<float>(leftSide ? x - 58.0f : x + 6.0f, in.getY(), 52.0f, 12.0f),
@@ -529,7 +578,7 @@ void StrengthTile::paint(juce::Graphics& g)
     g.drawText(names[juce::jlimit(0, 2, value)], r.withTrimmedLeft(25.0f).withTrimmedRight(2.0f), juce::Justification::centred, false);
 }
 
-LockButton::LockButton()
+LockButton::LockButton(const juce::String& open, const juce::String& closed) : openTip(open), lockedTip(closed)
 {
     setMouseCursor(juce::MouseCursor::PointingHandCursor);
     setLocked(true);
@@ -541,7 +590,7 @@ void LockButton::setLocked(bool l)
     if (locked == l)
         return;
     locked = l;
-    setTooltip(locked ? "Locked: CONJURE leaves this alone. Click to unlock." : "Click to lock, so CONJURE leaves this alone");
+    setTooltip(locked ? lockedTip : openTip);
     repaint();
 }
 
@@ -574,6 +623,123 @@ void LockButton::paint(juce::Graphics& g)
         g.drawRoundedRectangle(body.reduced(0.6f), 1.6f, 1.2f);
 }
 
+ProphecyButton::ProphecyButton()
+{
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    setTooltip("Makes a whole transition that belongs together, and plays it: a build, the hit it lands on, a drop under that and a "
+               "tail. Close a part's padlock to keep it. Uses the strength next to CONJURE. Undo brings the old pads back.");
+}
+
+void ProphecyButton::mouseDown(const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() || !onClick)
+        return;
+    glow = 1.0f;
+    repaint();
+    onClick();
+}
+
+void ProphecyButton::paint(juce::Graphics& g)
+{
+    useThemeOf(*this);
+    const auto r = getLocalBounds().toFloat().reduced(2.0f);
+    const float lift = juce::jmax(glow, isMouseOver() ? 0.35f : 0.0f);
+    g.setGradientFill(juce::ColourGradient(violet.withAlpha(0.24f + 0.35f * lift), r.getX(), r.getBottom(),
+                                           pink.withAlpha(0.24f + 0.40f * lift), r.getRight(), r.getY(), false));
+    g.fillRoundedRectangle(r, 10.0f);
+    g.setGradientFill(juce::ColourGradient(violet, r.getX(), r.getBottom(), pink, r.getRight(), r.getY(), false));
+    g.drawRoundedRectangle(r, 10.0f, 1.5f);
+    // An eye, half closed, that opens on a click.
+    const auto eye = juce::Rectangle<float>(r.getX() + 14.0f, r.getY(), 34.0f, r.getHeight()).withSizeKeepingCentre(34.0f, 14.0f + 8.0f * lift);
+    juce::Path lids;
+    lids.startNewSubPath(eye.getX(), eye.getCentreY());
+    lids.quadraticTo(eye.getCentreX(), eye.getY() - eye.getHeight() * 0.5f, eye.getRight(), eye.getCentreY());
+    lids.quadraticTo(eye.getCentreX(), eye.getBottom() + eye.getHeight() * 0.5f, eye.getX(), eye.getCentreY());
+    g.setColour(ivory);
+    g.strokePath(lids, juce::PathStrokeType(1.7f));
+    g.fillEllipse(juce::Rectangle<float>(7.0f, 7.0f + 3.0f * lift).withCentre(eye.getCentre()));
+    g.setFont(font(13.0f, true, 0.16f));
+    g.drawText("PROPHECY", r.withTrimmedLeft(52.0f).withTrimmedRight(6.0f), juce::Justification::centred, false);
+}
+
+TapeButton::TapeButton()
+{
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    setTooltip("Everything Omen is playing slows to a stop, like a tape losing power. MIDI note " + noteName(tapeNote));
+}
+
+void TapeButton::refresh(bool dying)
+{
+    // The reels run down along with the sound.
+    if (dying && !active) spin = 0.5f;
+    if (!dying && !active) return;
+    active = dying;
+    angle += spin;
+    spin = dying ? juce::jmax(0.03f, spin * 0.965f) : 0.0f;
+    repaint();
+}
+
+void TapeButton::paint(juce::Graphics& g)
+{
+    useThemeOf(*this);
+    const auto r = getLocalBounds().toFloat().reduced(1.0f);
+    const bool hot = active || isMouseOver();
+    const auto c = typeColour(Type::swallow);
+    g.setColour(currentTheme().control.interpolatedWith(c, active ? 0.35f : hot ? 0.14f : 0.05f));
+    g.fillRoundedRectangle(r, 9.0f);
+    g.setColour(c.withAlpha(hot ? 1.0f : 0.55f));
+    g.drawRoundedRectangle(r, 9.0f, 1.3f);
+    for (const float side : { -1.0f, 1.0f })
+    {
+        const juce::Point<float> centre { r.getCentreX() + side * 17.0f, r.getY() + 19.0f };
+        g.setColour(ivory.withAlpha(0.9f));
+        g.drawEllipse(juce::Rectangle<float>(22.0f, 22.0f).withCentre(centre), 1.5f);
+        for (int i = 0; i < 3; ++i)
+        {
+            const float a = angle + (float)i * juce::MathConstants<float>::twoPi / 3.0f;
+            g.drawLine({ centre, centre.getPointOnCircumference(8.0f, a) }, 1.5f);
+        }
+    }
+    g.setFont(font(10.5f, true, 0.10f));
+    g.drawText("TAPE DEATH", r.withTrimmedTop(32.0f), juce::Justification::centred, false);
+}
+
+static const char* audioFiles = "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a;*.ogg;*.caf";
+
+SwallowTile::SwallowTile()
+{
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    setTooltip("The audio this pad plays. Drop a file on the pad, or click to choose one. Omen uses the first 12 seconds after any silence, "
+               "and keeps a copy in your session.");
+}
+
+void SwallowTile::mouseUp(const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() || !onFile || !getLocalBounds().contains(e.getPosition()))
+        return;
+    chooser = std::make_unique<juce::FileChooser>("Swallow a sound", juce::File(), audioFiles);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe = juce::Component::SafePointer<SwallowTile>(this)](const juce::FileChooser& fc)
+        {
+            if (const auto file = fc.getResult(); safe != nullptr && file != juce::File())
+                safe->onFile(file);
+        });
+}
+
+void SwallowTile::paint(juce::Graphics& g)
+{
+    useThemeOf(*this);
+    const auto r = getLocalBounds().toFloat().reduced(1.0f);
+    const auto c = typeColour(Type::swallow);
+    g.setColour(currentTheme().control.brighter(isMouseOver() ? 0.12f : 0.0f));
+    g.fillRoundedRectangle(r, 8.0f);
+    g.setColour(c.withAlpha(isMouseOver() ? 0.9f : 0.5f));
+    g.drawRoundedRectangle(r, 8.0f, 1.2f);
+    g.setColour(name.isEmpty() ? muted : ivory);
+    g.setFont(font(12.0f, true, 0.03f));
+    g.drawFittedText(name.isEmpty() ? "CHOOSE A FILE..." : name, r.reduced(10.0f, 0.0f).toNearestInt(), juce::Justification::centred, 1, 0.8f);
+}
+
 // ===========================================================================
 static constexpr int firstOwnItem = 1000;        // menu IDs: built-in sounds from 1, the user's from here
 
@@ -581,6 +747,7 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
     : processor(p), pad(index),
       type(p.state, padID(index, "Type"), arcaneTheme().cyan),
       length(p.state, padID(index, "Length"), arcaneTheme().cyan),
+      shape(p.state, padID(index, "Shape"), arcaneTheme().cyan),
       tune(p.state, padID(index, "Tune"), "TUNE", arcaneTheme().cyan),
       variation(p.state, padID(index, "Variation"), "VARIATION", arcaneTheme().cyan),
       drive(p.state, padID(index, "Drive"), "DRIVE"),
@@ -594,6 +761,8 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
     for (juce::Component* c : std::initializer_list<juce::Component*> {
              &soundBox, &saveSound, &deleteSound, &type, &length, &tune, &variation, &drive, &filter, &space, &width, &level, &sub, &subLength })
         addAndMakeVisible(c);
+    addChildComponent(shape);
+    addChildComponent(swallow);
     for (int m = 0; m < numMacros; ++m)
     {
         macros[(size_t)m] = std::make_unique<Knob>(p.state, macroID(pad, m), "");
@@ -616,6 +785,9 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
     deleteSound.onClick = [this] { if (onDeleteSound) onDeleteSound(); };
     rebuildSoundList();
     type.setTooltip("What kind of sound this pad makes");
+    shape.setTooltip("Rise: builds to a peak. Hit: strikes and dies away over LENGTH. Hold: lasts as long as you hold it. "
+                     "Die: slows to a stop over LENGTH, like a tape losing power.");
+    swallow.onFile = [this](const juce::File& f) { if (onSwallow) onSwallow(f); };
     length.setTooltip("Locked to the tempo. Riser: time to the peak. Drop: time to land. "
                       "Arp: how long it builds. "
                       "Atmosphere: sets the fades, and the length when exported. Impacts ignore it (use TAIL).");
@@ -649,8 +821,13 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
 
     if (auto* param = p.state.getParameter(padID(pad, "Type")))
     {
-        typeWatcher = std::make_unique<juce::ParameterAttachment>(*param, [this](float v) { showType((Type)juce::roundToInt(v)); });
+        typeWatcher = std::make_unique<juce::ParameterAttachment>(*param, [this](float v) { showType((Type)juce::roundToInt(v), shownShape); });
         typeWatcher->sendInitialUpdate();
+    }
+    if (auto* param = p.state.getParameter(padID(pad, "Shape")))
+    {
+        shapeWatcher = std::make_unique<juce::ParameterAttachment>(*param, [this](float v) { showType(shownType, (Shape)juce::roundToInt(v)); });
+        shapeWatcher->sendInitialUpdate();
     }
     refresh();
 }
@@ -666,7 +843,7 @@ void PadControls::rebuildSoundList()
         for (size_t i = 0; i < sounds().size(); ++i)
             if ((int)sounds()[i].settings.type == t)
                 menu.addItem((int)i + 1, sounds()[i].name);
-        root->addSubMenu(juce::String(typeName((Type)t)) + "s", menu);
+        root->addSubMenu(pluralName((Type)t), menu);
     }
     listedOwn.clear();
     juce::PopupMenu mine;
@@ -674,7 +851,7 @@ void PadControls::rebuildSoundList()
     for (size_t i = 0; i < own.size(); ++i)
     {
         if (i == 0 || own[i].type != own[i - 1].type)
-            mine.addSectionHeader(juce::String(typeName(own[i].type)).toUpperCase() + "S");
+            mine.addSectionHeader(juce::String(pluralName(own[i].type)).toUpperCase());
         mine.addItem(firstOwnItem + (int)i, own[i].name);
         listedOwn.push_back(own[i].name);
     }
@@ -701,9 +878,18 @@ juce::Component& PadControls::lockable(int which)
     return *macros[(size_t)(which - lockMacro)];
 }
 
-void PadControls::showType(Type t)
+bool PadControls::showsSub() const
+{
+    PadSettings s;
+    s.type = shownType;
+    s.shape = shownShape;
+    return hasSub(s);
+}
+
+void PadControls::showType(Type t, Shape s)
 {
     shownType = t;
+    shownShape = s;
     const auto c = typeColour(t);
     for (int m = 0; m < numMacros; ++m)
     {
@@ -719,10 +905,13 @@ void PadControls::showType(Type t)
     for (auto* k : { &sub, &subLength })
     {
         k->setAccent(c);
-        k->setVisible(t == Type::drop || t == Type::impact);
+        k->setVisible(showsSub());
     }
     for (auto& b : arpBoxes)
         b.setVisible(t == Type::arp);
+    shape.setAccent(c);
+    shape.setVisible(hasShape(t));
+    swallow.setVisible(t == Type::swallow);
     resized();
     if (onLayoutChanged)
         onLayoutChanged();
@@ -733,19 +922,19 @@ void PadControls::resized()
 {
     if (getWidth() == 0)
         return;
-    soundBox.setBounds(20, 18, 190, 36);
-    saveSound.setBounds(214, 18, 36, 36);
-    deleteSound.setBounds(254, 18, 36, 36);
-    type.setBounds(300, 20, getWidth() - 300 - 20, 32);
+    soundBox.setBounds(20, 18, 176, 36);
+    saveSound.setBounds(200, 18, 34, 36);
+    deleteSound.setBounds(236, 18, 34, 36);
+    type.setBounds(278, 20, getWidth() - 278 - 20, 32);
     length.setBounds(20, 68, 424, 30);
     variation.setBounds(getWidth() - 20 - 126, 64, 126, 38);
     tune.setBounds(getWidth() - 20 - 126 - 10 - 126, 64, 126, 38);
     const int w = (getWidth() - 40) / numMacros;
     for (int m = 0; m < numMacros; ++m)
         macros[(size_t)m]->setBounds(20 + m * w + (w - 104) / 2, 272, 104, 118);
-    // Drops and impacts have the two sub knobs in front of the shared ones.
+    // Drops and hits have the two sub knobs in front of the shared ones.
     std::vector<Knob*> row { &drive, &filter, &space, &width, &level };
-    if (shownType == Type::drop || shownType == Type::impact)
+    if (showsSub())
         row.insert(row.begin(), { &sub, &subLength });
     const int w2 = (getWidth() - 40) / (int)row.size();
     for (int i = 0; i < (int)row.size(); ++i)
@@ -754,6 +943,11 @@ void PadControls::resized()
     const int boxW = (getWidth() - 40 - 92 - 3 * 10) / 4;
     for (int i = 0; i < (int)arpBoxes.size(); ++i)
         arpBoxes[(size_t)i].setBounds(20 + i * (boxW + 10), 112, boxW, 30);
+
+    // Voices and swallowed sounds: the shape, then the audio.
+    const int rowW = getWidth() - 40 - 92;
+    shape.setBounds(20, 112, shownType == Type::swallow ? 300 : rowW, 30);
+    swallow.setBounds(332, 110, rowW - 312, 34);
 
     for (int i = 0; i < numLocks; ++i)
     {
@@ -767,7 +961,7 @@ void PadControls::resized()
 
 juce::Rectangle<int> PadControls::waveArea() const
 {
-    const int top = shownType == Type::arp ? 150 : 114;
+    const int top = shownType == Type::arp || hasShape(shownType) ? 150 : 114;
     return { 20, top, getWidth() - 40 - 92, 260 - top };
 }
 
@@ -777,6 +971,8 @@ void PadControls::refresh()
     for (int i = 0; i < numLocks; ++i)
         locks[(size_t)i].setLocked(mage::omen::isLocked(locked, i));
     deleteSound.setEnabled(processor.ownSoundOn(pad) != nullptr);
+    if (shownType == Type::swallow)
+        swallow.showClip(processor.clipName(pad));
     const auto name = processor.padName(pad);
     if (name != shownName && !soundBox.isPopupActive())
     {
@@ -795,6 +991,7 @@ std::vector<std::pair<juce::Component*, juce::String>> PadControls::learnables()
         all.push_back({ macros[(size_t)m].get(), macroID(pad, m) });
     all.push_back({ &sub, padID(pad, "Sub") });
     all.push_back({ &subLength, padID(pad, "SubLength") });
+    all.push_back({ &shape, padID(pad, "Shape") });
     return all;
 }
 
@@ -845,7 +1042,7 @@ Panel::Panel(OmenAudioProcessor& p, bool isStandalone)
         addAndMakeVisible(*pads[(size_t)i]);
     }
     for (juce::Component* c : std::initializer_list<juce::Component*> {
-             &wave, &conjure, &strength, &exportPad, &exportBuild, &build, &stop, &buildPad, &key, &tempo, &spaceSize, &spaceTone, &output, &meter,
+             &wave, &conjure, &strength, &exportPad, &exportBuild, &build, &prophecy, &tape, &stop, &buildPad, &key, &tempo, &spaceSize, &spaceTone, &output, &meter,
              &presetBox, &prevPreset, &nextPreset, &savePreset, &deletePreset, &undo, &redo })
         addAndMakeVisible(c);
 
@@ -853,6 +1050,8 @@ Panel::Panel(OmenAudioProcessor& p, bool isStandalone)
     build.setTooltip("Plays the build pad; the hit pads land exactly on its peak. MIDI note " + noteName(buildNote));
     build.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     build.onClick = [this] { processor.playBuild(); };
+    prophecy.onClick = [this] { processor.prophesy(); };
+    tape.onClick = [this] { processor.playTapeDeath(); };
     stop.setTooltip("Stop everything, reverb included");
     stop.onClick = [this] { processor.stopAll(); };
     key.setTooltip("The song's key. Risers climb into it, drops land on it, atmospheres sit on it. Kits don't change it.");
@@ -864,7 +1063,8 @@ Panel::Panel(OmenAudioProcessor& p, bool isStandalone)
     const auto attachBox = [&](juce::ComboBox& box, const juce::String& id, const juce::String& tip)
     {
         if (auto* c = dynamic_cast<juce::AudioParameterChoice*>(p.state.getParameter(id)))
-            box.addItemList(c->choices, 1);
+            for (int i = 0; i < c->choices.size(); ++i)
+                box.addItem(c->choices[i].replace("Pad ", ""), i + 1);       // there's only room for the number
         box.setJustificationType(juce::Justification::centred);
         box.setTooltip(tip);
         addAndMakeVisible(box);
@@ -872,7 +1072,22 @@ Panel::Panel(OmenAudioProcessor& p, bool isStandalone)
     };
     attachBox(buildPad, "buildPad", "The pad that builds. Its LENGTH sets when the hits land.");
     for (int h = 0; h < numHits; ++h)
-        attachBox(hits[(size_t)h], hitID(h), "A pad that lands on the peak");
+        attachBox(hits[(size_t)h], hitID(h), h == 0 ? "A pad that lands on the peak (PROPHECY puts the impact here)"
+                                               : h == 1 ? "A pad that lands on the peak (PROPHECY puts the sub drop here)"
+                                                        : "A pad that lands on the peak (PROPHECY puts the tail here)");
+    attachBox(stutter, "stutter", "Chops the end of the build into repeats that get faster and faster. Choose how long before the end it starts.");
+    attachBox(silence, "silence", "Dead silence just before the hits, reverb and all. The build peaks where the silence starts.");
+    attachBox(tapeLength, "tapeLength", "How long TAPE DEATH takes to stop (8 seconds at most)");
+    for (int role = 0; role < numRoles; ++role)
+    {
+        static const char* parts[numRoles] = { "build", "impact", "drop", "tail" };
+        const juce::String part { parts[role] };
+        auto& k = keep[(size_t)role];
+        k = std::make_unique<LockButton>("Click to keep this " + part + " when you use PROPHECY",
+                                         "PROPHECY leaves the " + part + " alone. Click to let it change.");
+        k->onChange = [this, role](bool on) { processor.setPartKept(role, on); };
+        addAndMakeVisible(*k);
+    }
 
     presetBox.setJustificationType(juce::Justification::centred);
     presetBox.setTooltip("Kits: all eight pads, the space and Build & Hit");
@@ -924,10 +1139,55 @@ void Panel::selectPad(int pad)
     controls->onLayoutChanged = [this] { placeWave(); };
     controls->onSaveSound = [this, pad] { saveSoundDialog(pad); };
     controls->onDeleteSound = [this, pad] { deleteSoundDialog(pad); };
+    controls->onSwallow = [this, pad](const juce::File& f) { swallowFile(pad, f); };
     placeWave();
     wave.setPad(pad);
     collectLearnables();
     repaint();
+}
+
+int Panel::padUnder(int x, int y) const
+{
+    for (int i = 0; i < numPads; ++i)
+        if (pads[(size_t)i]->getBounds().contains(x, y))
+            return i;
+    return selected;
+}
+
+void Panel::showDropTarget(int pad)
+{
+    for (int i = 0; i < numPads; ++i)
+        pads[(size_t)i]->setDropTarget(i == pad);
+}
+
+bool Panel::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    for (const auto& f : files)
+        if (juce::File::createFileWithoutCheckingPath(f).hasFileExtension(juce::String(audioFiles).removeCharacters("*.")))
+            return true;
+    return false;
+}
+
+void Panel::fileDragMove(const juce::StringArray&, int x, int y) { showDropTarget(padUnder(x, y)); }
+
+void Panel::filesDropped(const juce::StringArray& files, int x, int y)
+{
+    showDropTarget(-1);
+    for (const auto& f : files)
+        if (isInterestedInFileDrag({ f }))
+        {
+            const int pad = padUnder(x, y);
+            selectPad(pad);
+            swallowFile(pad, juce::File(f));
+            return;
+        }
+}
+
+void Panel::swallowFile(int pad, const juce::File& file)
+{
+    if (const auto problem = processor.swallowFile(pad, file); problem.isNotEmpty())
+        juce::AlertWindow::showAsync(juce::MessageBoxOptions::makeOptionsOk(juce::MessageBoxIconType::WarningIcon,
+            "Couldn't swallow that", problem), nullptr);
 }
 
 void Panel::placeWave()
@@ -976,18 +1236,29 @@ void Panel::resized()
     exportPad.setBounds(cx, cy + 106, 80, 40);
 
     const auto ba = buildArea();
-    build.setBounds(ba.getX() + 16, ba.getY() + 16, 190, ba.getHeight() - 32);
-    const int bx = ba.getX() + 228, by = ba.getY() + 44;
-    buildPad.setBounds(bx, by, 104, 34);
-    hits[0].setBounds(bx + 128, by, 104, 34);
-    hits[1].setBounds(bx + 244, by, 104, 34);
-    exportBuild.setBounds(bx, ba.getBottom() - 16 - 26, 348, 26);
-    stop.setBounds(ba.getRight() - 16 - 112, ba.getY() + 16, 112, ba.getHeight() - 32);
+    build.setBounds(ba.getX() + 16, ba.getY() + 16, 190, 98);
+    prophecy.setBounds(ba.getX() + 16, ba.getY() + 122, 190, 48);
+    const int bx = ba.getX() + 224, by = ba.getY() + 34, bw = 80;
+    buildPad.setBounds(bx, by, bw, 32);
+    for (int h = 0; h < numHits; ++h)
+        hits[(size_t)h].setBounds(bx + bw + 26 + h * (bw + 8), by, bw, 32);
+    for (int role = 0; role < numRoles; ++role)
+    {
+        const auto b = (role == roleBuild ? buildPad : hits[(size_t)(role - 1)]).getBounds();
+        keep[(size_t)role]->setBounds(b.getX() + 1, b.getY() + 5, 20, 22);
+    }
+    stutter.setBounds(bx, ba.getY() + 94, 175, 32);
+    silence.setBounds(bx + 187, ba.getY() + 94, 175, 32);
+    exportBuild.setBounds(bx, ba.getBottom() - 16 - 30, 362, 30);
+    const int sx = ba.getRight() - 16 - 116;
+    tape.setBounds(sx, ba.getY() + 16, 116, 58);
+    tapeLength.setBounds(sx, ba.getY() + 80, 116, 30);
+    stop.setBounds(sx, ba.getY() + 122, 116, 48);
 
     const auto sa = spaceArea();
-    spaceSize.setBounds(sa.getX() + 20, sa.getY() + 22, 88, 96);
-    spaceTone.setBounds(sa.getX() + 118, sa.getY() + 22, 88, 96);
-    output.setBounds(sa.getX() + 238, sa.getY() + 22, 88, 96);
+    spaceSize.setBounds(sa.getX() + 20, sa.getY() + 44, 94, 112);
+    spaceTone.setBounds(sa.getX() + 118, sa.getY() + 44, 94, 112);
+    output.setBounds(sa.getX() + 238, sa.getY() + 44, 94, 112);
     meter.setBounds(sa.getRight() - 36, sa.getY() + 16, 14, sa.getHeight() - 32);
 }
 
@@ -1043,18 +1314,20 @@ void Panel::paint(juce::Graphics& g)
     const auto ba = buildArea();
     g.setFont(font(10.0f, true, 0.18f));
     g.setColour(muted);
-    const auto label = [&](const juce::String& s, int x, int w)
-    { g.drawText(s, juce::Rectangle<int>(x, ba.getY() + 22, w, 16), juce::Justification::centred, false); };
-    label("BUILD WITH", ba.getX() + 228, 104);
-    label("THEN LAND ON", ba.getX() + 228 + 128, 220);
+    const auto label = [&](const juce::String& s, int x, int w, int y)
+    { g.drawText(s, juce::Rectangle<int>(x, ba.getY() + y, w, 16), juce::Justification::centred, false); };
+    label("BUILD PAD", buildPad.getX() - 10, 100, 16);
+    label("THEN LAND ON PADS", hits[0].getX(), hits[2].getRight() - hits[0].getX(), 16);
+    label("STUTTER", stutter.getX(), stutter.getWidth(), 76);
+    label("SILENCE BEFORE THE HIT", silence.getX(), silence.getWidth(), 76);
     g.setColour(pink);
-    const float ax = (float)ba.getX() + 228.0f + 104.0f + 6.0f, ay = (float)ba.getY() + 61.0f;
+    const float ax = (float)buildPad.getRight() + 7.0f, ay = (float)buildPad.getBounds().getCentreY();
     g.drawArrow({ ax, ay, ax + 13.0f, ay }, 1.6f, 7.0f, 6.0f);
 
     const auto sa = spaceArea();
     g.setColour(blue);
     g.setFont(font(11.0f, true, 0.24f));
-    g.drawText("SPACE", juce::Rectangle<int>(sa.getX() + 20, sa.getY() + 9, 186, 14), juce::Justification::centred, false);
+    g.drawText("SPACE", juce::Rectangle<int>(sa.getX() + 20, sa.getY() + 16, 192, 14), juce::Justification::centred, false);
 }
 
 void Panel::refresh()
@@ -1064,11 +1337,16 @@ void Panel::refresh()
         p->refresh(slow);
     wave.refresh();
     conjure.refresh();
+    prophecy.refresh();
+    tape.refresh(processor.tapeDying.load());
     build.setProgress(processor.buildProgress.load());
     meter.setLevel(processor.outputPeak.load());
     if (slow)
     {
         controls->refresh();
+        const auto kept = processor.keptParts();
+        for (int role = 0; role < numRoles; ++role)
+            keep[(size_t)role]->setLocked(mage::omen::isLocked(kept, role));
         const auto name = processor.presets.getCurrentName();
         const bool modified = processor.presets.isModified();
         if (name != shownPreset || modified != shownModified)
@@ -1101,7 +1379,7 @@ bool Panel::keyStateChanged(bool)
     bool used = false;
     for (int i = 0; i < (int)keyDown.size(); ++i)
     {
-        const int code = i < numPads ? '1' + i : i == numPads ? juce::KeyPress::spaceKey : juce::KeyPress::escapeKey;
+        const int code = i < numPads ? '1' + i : i == numPads ? juce::KeyPress::spaceKey : i == numPads + 1 ? (int)juce::KeyPress::escapeKey : (int)'T';
         const bool down = juce::KeyPress::isKeyCurrentlyDown(code);
         if (down == keyDown[(size_t)i])
             continue;
@@ -1113,7 +1391,7 @@ bool Panel::keyStateChanged(bool)
             else      processor.releasePad(i);
         }
         else if (down)
-            i == numPads ? processor.playBuild() : processor.stopAll();
+            i == numPads ? processor.playBuild() : i == numPads + 1 ? processor.stopAll() : processor.playTapeDeath();
     }
     return used;
 }
@@ -1123,7 +1401,7 @@ bool Panel::keyPressed(const juce::KeyPress& k)
     // Claimed here so macOS doesn't beep; keyStateChanged does the work.
     const int c = k.getKeyCode();
     return standalone && !k.getModifiers().isCommandDown()
-        && ((c >= '1' && c < '1' + numPads) || c == juce::KeyPress::spaceKey || c == juce::KeyPress::escapeKey);
+        && ((c >= '1' && c < '1' + numPads) || c == juce::KeyPress::spaceKey || c == juce::KeyPress::escapeKey || c == 'T' || c == 't');
 }
 
 void Panel::rebuildPresetList()
@@ -1348,7 +1626,7 @@ OmenEditor::OmenEditor(OmenAudioProcessor& p)
     setLookAndFeel(&lookAndFeel);
     addAndMakeVisible(panel);
     setResizable(true, true);
-    setResizeLimits(826, 553, 2360, 1580);
+    setResizeLimits(826, 595, 2360, 1700);
     if (auto* c = getConstrainer())
         c->setFixedAspectRatio((double)Panel::designWidth / Panel::designHeight);
     const int w = juce::jlimit(826, 2360, (int)p.state.state.getProperty("uiWidth", 1180));

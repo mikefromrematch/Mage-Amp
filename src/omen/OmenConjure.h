@@ -1,11 +1,10 @@
 #pragma once
 #include "omen/OmenSounds.h"
-#include <string>
 
 // CONJURE: makes a new version of a pad's sound.
 //
 // New settings are bred from the built-in sounds of the same type instead of being
-// picked blindly, so they stay in territory that works. Type, length and tune never
+// picked blindly, so they stay in territory that works. Type, shape, length and tune never
 // change, and anything locked stays exactly as it is. The result is then rendered
 // and levelled to sit with the built-in sounds.
 namespace mage::omen
@@ -19,7 +18,7 @@ inline PadSettings conjure(const PadSettings& now, Strength strength, uint32_t l
 {
     std::vector<const PadSettings*> family;
     for (const auto& s : sounds())
-        if (s.settings.type == now.type)
+        if (s.settings.type == now.type && (!hasShape(now.type) || s.settings.shape == now.shape))
             family.push_back(&s.settings);
     const auto pick = [&] { return family[(size_t)(rng.uni() * (double)family.size()) % family.size()]; };
     const PadSettings &a = *pick(), &b = *pick();
@@ -65,7 +64,7 @@ inline PadSettings conjure(const PadSettings& now, Strength strength, uint32_t l
         const double hz = std::exp(breed(lockFilter, std::log(now.filterHz), std::log(a.filterHz), std::log(b.filterHz), std::log(700.0), std::log(20000.0)));
         out.filterHz = hz > 14000.0 ? 20000.0f : (float)hz;
     }
-    if (now.type == Type::drop || now.type == Type::impact)
+    if (hasSub(now))
     {
         out.sub = amount(lockSub, now.sub, a.sub, b.sub, 1.0);
         if (!isLocked(locks, lockSubLength))
@@ -83,7 +82,7 @@ inline PadSettings conjure(const PadSettings& now, Strength strength, uint32_t l
     }
 
     // There has to be something to hear: bring up the strongest unlocked ingredient.
-    const int ingredients = now.type == Type::impact ? 3 : now.type == Type::atmosphere ? 4 : 0;
+    const int ingredients = now.type == Type::impact ? 3 : now.type == Type::atmosphere ? 4 : now.type == Type::voice ? 3 : 0;
     double total = 0.0;
     for (int m = 0; m < ingredients; ++m) total += out.macro[(size_t)m];
     if (ingredients > 0 && total < 0.8)
@@ -101,9 +100,13 @@ inline PadSettings conjure(const PadSettings& now, Strength strength, uint32_t l
 // The LEVEL that makes a pad as loud as the built-in sounds of its type.
 inline float matchedLevel(Settings s, int pad, const Transport& t, double sampleRate = 44100.0)
 {
-    static constexpr double peakTarget[numTypes] = { -5.0, -6.0, -4.0, -8.0, -7.0 };
-    static constexpr double rmsTarget[numTypes]  = { -15.5, -9.5, -11.5, -20.0, -17.0 };
     auto& p = s.pads[(size_t)pad];
+    double peakTarget = -5.0, rmsTarget = -15.5;                                    // risers, and whatever rises
+    if (p.type == Type::drop)                              { peakTarget = -6.0; rmsTarget = -9.5; }
+    else if (p.type == Type::arp)                          { peakTarget = -7.0; rmsTarget = -17.0; }
+    else if (isHit(p))                                     { peakTarget = -4.0; rmsTarget = -11.5; }
+    else if (holdsOn(p))                                   { peakTarget = -8.0; rmsTarget = -20.0; }
+    else if (hasShape(p.type) && p.shape == Shape::die)    { peakTarget = -5.0; rmsTarget = -14.0; }
     p.levelDb = 0.0f;
     s.outputDb = -40.0f;                        // keeps clear of the ceiling
     Engine e;
@@ -112,7 +115,7 @@ inline float matchedLevel(Settings s, int pad, const Transport& t, double sample
     e.trigger(pad, 1.0, s, t, true);
     // A drop or an impact is loudest early; a steady drone needn't be heard to the end.
     const double length = lengthInBeats(p.length, t.beatsPerBar) * 60.0 / t.bpm;
-    const double seconds = p.type == Type::impact ? 2.0 : p.type == Type::atmosphere ? std::min(length, 12.0) : std::min(length, 60.0) + 0.5;
+    const double seconds = isHit(p) ? 2.0 : holdsOn(p) ? std::min(length, 12.0) : std::min(length, 60.0) + 0.5;
     float l[block], r[block];
     double peak = 0.0, loudest = 0.0, window[8] {};
     const int perSlot = std::max(1, (int)(0.05 * sampleRate));
@@ -137,21 +140,33 @@ inline float matchedLevel(Settings s, int pad, const Transport& t, double sample
         }
     }
     const double pk = 20.0 * std::log10(std::max(peak, 1.0e-9)) + 40.0, rms = 10.0 * std::log10(std::max(loudest, 1.0e-18)) + 40.0;
-    const double db = std::min(peakTarget[(int)p.type] - pk, rmsTarget[(int)p.type] - rms);
+    const double db = std::min(peakTarget - pk, rmsTarget - rms);
     return (float)(std::round(std::min(12.0, std::max(-24.0, db)) * 2.0) * 0.5);
 }
 
-// Names for conjured sounds. The number carries the type, so a pad that is switched
-// to another type stops using the name. 0 means "not conjured".
-constexpr int numOmenWords = 28, maxConjured = numOmenWords * numOmenWords * numTypes;
-inline int conjuredNumber(Type t, Random& rng)
+// Numbers for the names of sounds that aren't built in. A number carries the type, so a pad
+// that is switched to another type stops using the name. 0 means "a built-in sound".
+// Conjured names come first, then sounds the user saved (worked out from the sound's name).
+// Sessions and kits hold these numbers, so the first five types keep the block they have
+// always had, and later types get the same again after it.
+constexpr int numOmenWords = 28, typesPerBlock = 5, numOwnNumbers = 200000;
+constexpr int conjuredPerBlock = numOmenWords * numOmenWords * typesPerBlock, blockSize = conjuredPerBlock + typesPerBlock * numOwnNumbers;
+constexpr int maxSoundNumber = 2 * blockSize;
+inline int conjuredNumber(Type t, int firstWord, int secondWord)
 {
-    return 1 + (int)t + numTypes * ((int)(rng.uni() * numOmenWords * numOmenWords) % (numOmenWords * numOmenWords));
+    return (int)t / typesPerBlock * blockSize + 1 + (int)t % typesPerBlock + typesPerBlock * (firstWord * numOmenWords + secondWord);
 }
-inline bool conjuredFits(int number, Type t) { return number > 0 && (number - 1) % numTypes == (int)t; }
-// Numbers above maxConjured stand for sounds the user saved, worked out from the sound's name.
-constexpr int numOwnNumbers = 200000, maxSoundNumber = maxConjured + numTypes * numOwnNumbers;
-inline int ownNumber(Type t, uint32_t nameHash) { return maxConjured + 1 + (int)t + numTypes * (int)(nameHash % numOwnNumbers); }
+inline int anyWord(Random& rng) { return (int)(rng.uni() * numOmenWords) % numOmenWords; }
+inline int conjuredNumber(Type t, Random& rng) { const int first = anyWord(rng); return conjuredNumber(t, first, anyWord(rng)); }
+inline int ownNumber(Type t, uint32_t nameHash)
+{
+    return (int)t / typesPerBlock * blockSize + conjuredPerBlock + 1 + (int)t % typesPerBlock + typesPerBlock * (int)(nameHash % numOwnNumbers);
+}
+inline bool isOwnNumber(int number) { return number > 0 && (number - 1) % blockSize >= conjuredPerBlock; }
+inline bool numberFits(int number, Type t)
+{
+    return number > 0 && (number - 1) / blockSize * typesPerBlock + (number - 1) % blockSize % typesPerBlock == (int)t;
+}
 inline std::string conjuredName(int number)
 {
     static constexpr const char* first[numOmenWords] = {
@@ -160,7 +175,7 @@ inline std::string conjuredName(int number)
     static constexpr const char* second[numOmenWords] = {
         "Altar", "Beacon", "Bell", "Choir", "Comet", "Covenant", "Crown", "Dagger", "Eclipse", "Furnace", "Gate", "Hex", "Hymn", "Idol",
         "Lantern", "Maw", "Mirror", "Oath", "Plague", "Prophet", "Raven", "Serpent", "Shrine", "Signal", "Storm", "Throne", "Tide", "Wraith" };
-    const int k = std::max(0, number - 1) / numTypes;
+    const int k = std::max(0, number - 1) % blockSize / typesPerBlock;
     return std::string(first[k / numOmenWords % numOmenWords]) + " " + second[k % numOmenWords];
 }
 } // namespace mage::omen

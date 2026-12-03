@@ -218,7 +218,7 @@ target_link_libraries(MAGEOrb PRIVATE
     juce::juce_recommended_warning_flags
 )
 
-# MAGE Omen: cinematic FX instrument (risers, drops, impacts, atmospheres, arps), played from
+# MAGE Omen: cinematic FX instrument (risers, drops, impacts, atmospheres, arps, voices, your own audio), played from
 # pads or MIDI notes. The suite's only instrument: no audio input.
 juce_add_plugin(MAGEOmen
     COMPANY_NAME "MAGE Audio"
