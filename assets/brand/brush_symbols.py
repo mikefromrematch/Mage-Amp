@@ -1,8 +1,8 @@
-"""Paint the Orb, Attuner and Omen symbols in the brush-ink style of the MAGE mark:
+"""Paint the Orb, Attuner, Omen and Familiar symbols in the brush-ink style of the MAGE mark:
 chunky strokes with clumped ends, dry-brush tails, drip streaks and splatter.
 
 usage: python brush_symbols.py <repo root>     (needs numpy and Pillow)
-writes assets/brand/orb_brush_light.png, attuner_brush_light.png and omen_brush_light.png
+writes assets/brand/orb_brush_light.png, attuner_brush_light.png, omen_brush_light.png and familiar_brush_light.png
 (light ink on transparent, like spell_sigil_light.png), used by make_app_icons.py.
 """
 import sys
@@ -243,6 +243,62 @@ def omen(path):
     return k.finish(path)
 
 
+def curve(pts, n=20):
+    """A smooth line through some points (Catmull-Rom)."""
+    p = np.array(pts, float)
+    p = np.vstack([2 * p[0] - p[1], p, 2 * p[-1] - p[-2]])
+    out = []
+    for i in range(1, len(p) - 2):
+        a, b, c, d = p[i - 1:i + 3]
+        for t in np.linspace(0, 1, n, endpoint=False):
+            out.append(.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3))
+    out.append(p[-2])
+    return out
+
+
+def familiar(path, pupils=True):
+    """A cat's face in a few strokes. The plugin's window uses it without pupils and draws its own."""
+    k = Ink(29)
+    cx = 1000
+    strokes = []
+    for m in (-1, 1):       # ears and brow
+        pts = curve([(cx + m * 70, 640), (cx + m * 230, 610), (cx + m * 330, 560)]) + [(cx + m * 520, 300)]
+        strokes.append(k.stroke(pts, 40, 54, jitter=4))
+    for m, end in ((-1, 36), (1, 30)):      # cheeks, meeting at the chin
+        pts = curve([(cx + m * 525, 300), (cx + m * 600, 620), (cx + m * 590, 900), (cx + m * 430, 1170), (cx + m * 190, 1320), (cx + m * 15, 1361)])
+        strokes.append(k.stroke(pts, 56, end, jitter=4))
+    k.clump((cx - 522, 300), 66)
+    k.clump((cx + 522, 300), 62)
+    for m in (-1, 1):
+        x, y = cx + m * 270, 850
+        lid = k.stroke(curve([(x - m * 180, y + 75), (x - m * 40, y - 75), (x + m * 185, y - 120)]), 20, 36, jitter=3)
+        k.stroke(curve([(x - m * 180, y + 75), (x + m * 20, y + 90), (x + m * 185, y - 120)]), 24, 20, jitter=3)
+        k.dry_tail(lid[-1], lid[-1] - lid[-10], 30, 110, hairs=12, spread=.08)
+        for a in (-.16, .03, .22):      # whiskers
+            p = (cx + m * 215, 1085 + a * 250)
+            k.dot(p, 13)
+            w = curve([p, (p[0] + m * 230, p[1] + a * 230 - 14), (p[0] + m * 560, p[1] + a * 560 + 26)])
+            k.stroke(w, 9, 3, jitter=1.2, ragged=False)
+            k.dry_tail(w[-1], (m, a + .07), 4, 130, hairs=5, spread=.05)
+        k.stroke(curve([(cx + m * 4, 1150), (cx + m * 50, 1205), (cx + m * 125, 1222)]), 17, 7, jitter=2)
+    k.d.polygon([(cx - 66, 1070), (cx + 66, 1070), (cx, 1150)], fill=255)
+    k.clump((cx, 1095), 36, n=7)
+    k.stroke([(cx, 1130), (cx, 1180)], 16, 14, jitter=2)
+    k.drips(cx - 420, cx - 280, 1170, 6, 380)
+    k.drips(cx - 60, cx + 60, 1370, 7, 440)
+    k.drips(cx + 260, cx + 400, 1180, 5, 330)
+    k.splatter((cx, 880), 860, 760, 1250, near=np.concatenate(strokes))
+    # Wipe the eyes clean of splatter, so the pupils stand out.
+    for m in (-1, 1):
+        x, y = cx + m * 276, 850
+        inside = [tuple(p) for p in curve([(x - m * 125, y + 48), (x - m * 30, y - 38), (x + m * 105, y - 72), (x + m * 20, y + 60), (x - m * 125, y + 48)])]
+        for d in (k.d, k.f):
+            d.polygon(inside, fill=0)
+        if pupils:
+            k.d.polygon([(x, y - 80), (x + 27, y + 4), (x, y + 86), (x - 27, y + 4)], fill=255)
+    return k.finish(path)
+
+
 def in_app_logo(light_png, out_dir, name, size=460):
     """The pair the plugins draw with (see drawLogo): white ink with alpha, which the
     UI tints with the theme gradient, and a soft glow of the same size."""
@@ -272,4 +328,8 @@ if __name__ == '__main__':
     in_app_logo(out / 'orb_brush_light.png', root / 'assets', 'orb_sigil')
     in_app_logo(out / 'attuner_brush_light.png', root / 'assets', 'attuner_sigil')
     in_app_logo(out / 'omen_brush_light.png', root / 'assets', 'omen_sigil')
+    familiar(out / 'familiar_brush_light.png')
+    in_app_logo(out / 'familiar_brush_light.png', root / 'assets', 'familiar_sigil')
+    familiar(out / 'familiar_blank_light.png', pupils=False)
+    in_app_logo(out / 'familiar_blank_light.png', root / 'assets', 'familiar_face', size=900)
     print('ok')

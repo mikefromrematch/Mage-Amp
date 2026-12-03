@@ -150,6 +150,10 @@ namespace
                                         juce::ImageCache::getFromMemory(BinaryData::attuner_sigil_glow_png, BinaryData::attuner_sigil_glow_pngSize) };
         static const LogoImages omen { juce::ImageCache::getFromMemory(BinaryData::omen_sigil_ink_png, BinaryData::omen_sigil_ink_pngSize),
                                        juce::ImageCache::getFromMemory(BinaryData::omen_sigil_glow_png, BinaryData::omen_sigil_glow_pngSize) };
+        static const LogoImages cat { juce::ImageCache::getFromMemory(BinaryData::familiar_sigil_ink_png, BinaryData::familiar_sigil_ink_pngSize),
+                                      juce::ImageCache::getFromMemory(BinaryData::familiar_sigil_glow_png, BinaryData::familiar_sigil_glow_pngSize) };
+        static const LogoImages face { juce::ImageCache::getFromMemory(BinaryData::familiar_face_ink_png, BinaryData::familiar_face_ink_pngSize),
+                                       juce::ImageCache::getFromMemory(BinaryData::familiar_face_glow_png, BinaryData::familiar_face_glow_pngSize) };
         switch (logo)
         {
             case Logo::mark:         return mark;
@@ -158,6 +162,8 @@ namespace
             case Logo::orbSigil:     return orb;
             case Logo::attunerSigil: return tuner;
             case Logo::omenSigil:    return omen;
+            case Logo::familiarSigil: return cat;
+            case Logo::familiarFace: return face;
         }
         return mark;
     }
@@ -753,10 +759,12 @@ void LevelMeter::setLevel(float linearPeak)
 {
     const float db = juce::Decibels::gainToDecibels(linearPeak, -60.0f);
     const float target = juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 63.0f);
+    const float wasLevel = level, wasHeld = held;
     level = target > level ? target : level * 0.86f + target * 0.14f;
     if (target >= held) { held = target; holdFrames = 45; }
     else if (--holdFrames < 0) held = juce::jmax(level, held - 0.015f);
-    repaint();
+    if (std::abs(level - wasLevel) > 1.0e-4f || !juce::approximatelyEqual(held, wasHeld))
+        repaint();
 }
 
 void LevelMeter::paint(juce::Graphics& g)

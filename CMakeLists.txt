@@ -66,7 +66,9 @@ juce_add_binary_data(MageAssets SOURCES
     assets/spell_sigil_ink.png assets/spell_sigil_glow.png
     assets/orb_sigil_ink.png assets/orb_sigil_glow.png
     assets/attuner_sigil_ink.png assets/attuner_sigil_glow.png
-    assets/omen_sigil_ink.png assets/omen_sigil_glow.png)
+    assets/omen_sigil_ink.png assets/omen_sigil_glow.png
+    assets/familiar_sigil_ink.png assets/familiar_sigil_glow.png
+    assets/familiar_face_ink.png assets/familiar_face_glow.png)
 
 target_link_libraries(MAGE PRIVATE
     MageAssets
@@ -263,6 +265,52 @@ target_link_libraries(MAGEOmen PRIVATE
     juce::juce_recommended_warning_flags
 )
 
+# MAGE Familiar: a synth that follows the guitar. An insert effect that listens to its own track or a sidechain.
+juce_add_plugin(MAGEFamiliar
+    COMPANY_NAME "MAGE Audio"
+    PRODUCT_NAME "MAGE Familiar"
+    ICON_BIG assets/brand/familiar_icon.png
+    BUNDLE_ID "com.mageaudio.familiar"
+    PLUGIN_MANUFACTURER_CODE MgAu
+    PLUGIN_CODE Mfam
+    FORMATS VST3 AAX Standalone
+    AAX_CATEGORY Harmonic
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "MAGE Familiar needs audio input access so you can play your guitar through it."
+)
+
+juce_generate_juce_header(MAGEFamiliar)
+
+target_sources(MAGEFamiliar PRIVATE
+    src/familiar/FamiliarProcessor.cpp
+    src/familiar/FamiliarEditor.cpp
+    src/PresetManager.cpp
+    src/MidiLearn.cpp
+    src/ui/Widgets.cpp
+)
+
+target_include_directories(MAGEFamiliar PRIVATE src)
+
+target_compile_definitions(MAGEFamiliar PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_COREGRAPHICS_RENDER_WITH_MULTIPLE_PAINT_CALLS=1    # the cat and the meters never stop moving: redraw only them
+)
+
+target_link_libraries(MAGEFamiliar PRIVATE
+    MageAssets
+    juce::juce_audio_utils
+    juce::juce_dsp
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags
+    juce::juce_recommended_warning_flags
+)
+
 # JUCE ad-hoc signs each bundle and only then writes moduleinfo.json into the VST3
 # (and touches the standalone app's resources), so the bundles come out with a broken
 # signature that macOS and some DAWs reject. Re-sign each one as the very last
@@ -272,7 +320,8 @@ if(APPLE)
                      MAGESpell_VST3 MAGESpell_AAX MAGESpell_Standalone
                      MAGEAttuner_VST3 MAGEAttuner_AAX MAGEAttuner_Standalone
                      MAGEOrb_VST3 MAGEOrb_AAX MAGEOrb_Standalone
-                     MAGEOmen_VST3 MAGEOmen_AAX MAGEOmen_Standalone)
+                     MAGEOmen_VST3 MAGEOmen_AAX MAGEOmen_Standalone
+                     MAGEFamiliar_VST3 MAGEFamiliar_AAX MAGEFamiliar_Standalone)
     foreach(bundle_target IN LISTS MAGE_BUNDLES)
         add_custom_command(TARGET ${bundle_target} POST_BUILD
             COMMAND codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:${bundle_target}>"

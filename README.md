@@ -60,6 +60,18 @@ Swallow, which makes them out of your own audio. Put it on an instrument track.
 Code: `src/omen/OmenDSP.h` (the engine, no JUCE), `OmenSounds.h` (built-in sounds and kits), `OmenConjure.h` (new versions
 of sounds), `OmenProphecy.h` (whole transitions), `OmenClips.h` (the user's audio), `OmenRender.h` (offline rendering, shared by the waveform view and WAV export).
 
+## MAGE Familiar
+A synth that follows your guitar, one note or power chord at a time.
+
+- **Where to put it:** it has to hear the **clean guitar (DI)**, not the amp. The best setup is a copy of the DI track with Familiar on it and **GUITAR** turned all the way down, so the synth has its own fader and doesn't go through the amp. You can also put it on any track and send the DI to its **sidechain**. Once there's sound in the sidechain, it follows that instead of its own track.
+- **LOWEST STRING:** set this to your tuning (E2 down to B0, so basses work too).
+- **LIVE** is for playing. A burst of noise comes in with the pick and the note joins once it's sure, typically 20 to 50 ms later. Low notes and chords take longest.
+- **MIX** is for recorded parts. It looks 64 ms ahead, so the right note starts with the pick. The DAW makes up for the delay; don't play through it.
+- **Layers:** **SUB** (a clean low end), **GROWL** (a wide, snarling saw wall), **STRINGS** (fades in behind you) and **HAUNT** (struck metal on every pick). Each has its own pitch, from two octaves down to two octaves up.
+- **LEASH** is how closely it follows bends and vibrato, **HUNGER** how much picking harder opens it up, **GLIDE** the slide between notes, **LINGER** how long it hangs on, **DRIVE** distorts everything but the sub, and **WAKE** is how loud you have to be to wake it.
+- Presets leave LOWEST STRING, LIVE/MIX, GUITAR and WAKE alone.
+- It hears single notes and power chords, not full chords. A palm-muted note right after an open power chord that contains it can come out as the chord's root.
+
 ## Build locally
 Install CMake and Xcode Command Line Tools, then:
 ```sh
