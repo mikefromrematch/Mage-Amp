@@ -159,7 +159,7 @@ private:
     mage::dsp::OnePole delayDamp[2];
     juce::dsp::Reverb reverb;
 
-    juce::SmoothedValue<float> stage1Gain, stage2Gain, stage3Gain, powerDrive;      // oversampled rate
+    juce::SmoothedValue<float> stage1Gain, stage2Gain, stage3Gain, powerDrive, arcaneMakeup;      // oversampled rate
     juce::SmoothedValue<float> channelMix, cleanGain, cleanPower, cleanMakeup;      // oversampled rate
     juce::SmoothedValue<float> shimmerMixS;                // base rate
     juce::SmoothedValue<float> outputGain, octaveMixS, delayMixS, delayFeedbackS, delaySamplesS; // base rate

@@ -203,8 +203,8 @@ public:
         // head) so palm mutes stay punchy; later stages pass more of the lows so the
         // riff keeps its weight. The power amp adds the low-end thump back after all the clipping.
         inputHP.setHighPass(35.0f);
-        tightPre.setHighPass(130.0f, 0.6f);
-        midPush.setPeak(500.0f, 0.8f, 5.4f);
+        tightPre.setHighPass(160.0f, 0.6f);
+        midPush.setPeak(500.0f, 0.8f, 3.5f);
         brightPeak.setPeak(2800.0f, 0.6f, 2.0f);
         tightHP.setHighPass(100.0f, 0.5f);
         smooth1.setLowPass(9000.0f, 0.6f);

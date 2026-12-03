@@ -326,6 +326,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout MageAudioProcessor::createLa
     return layout;
 }
 
+// How hard the Arcane GAIN knob drives the preamp. Up to 3 it's one for one; from there it
+// climbs slowly so rhythm settings stay tight, then picks up again towards 10.
+static float arcaneDrive(float knob)
+{
+    const float top = juce::jmax(0.0f, knob - 6.0f);
+    return knob <= 3.0f ? knob : 3.0f + 0.44f * (knob - 3.0f) + 0.05f * top * top;
+}
+
+static float arcaneMakeupDb(float knob)
+{
+    return 4.0f * juce::jlimit(0.0f, 1.0f, (knob - 3.0f) / 2.5f) - 1.2f * juce::jmax(0.0f, knob - 7.2f);
+}
+
 void MageAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock)
 {
     sampleRate = newSampleRate;
@@ -352,9 +365,9 @@ void MageAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock
         b->prepare(osRate);
     powerHP.setHighPass(65.0f, 0.7f);
     // Arcane's speaker voicing, on top of the shared cab: a broad low-end thump,
-    // a scooped upper-mid honk and a little more bite up top. Thump and air ease
+    // a gentle upper-mid scoop and a little more bite up top. Thump and air ease
     // off as the gain rises (see updateFilters) so heavy settings stay tight.
-    voiceScoop.setPeak(630.0f, 1.0f, -10.0f);
+    voiceScoop.setPeak(630.0f, 1.0f, -5.0f);
     voiceSub.setHighPass(60.0f, 0.7f);   // keeps sub rumble out of the thump
     powerDC.prepare(osRate);
     cleanPreamp.prepare(osRate);
@@ -412,7 +425,7 @@ void MageAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock
     reverb.reset();
 
     // Smoothers
-    for (auto* s : { &stage1Gain, &stage2Gain, &stage3Gain, &powerDrive, &cleanGain, &cleanPower, &cleanMakeup })
+    for (auto* s : { &stage1Gain, &stage2Gain, &stage3Gain, &powerDrive, &arcaneMakeup, &cleanGain, &cleanPower, &cleanMakeup })
         s->reset(osRate, 0.04);
     channelMix.reset(osRate, 0.06);
     for (auto* s : { &outputGain, &octaveMixS, &delayMixS, &delayFeedbackS })
@@ -424,6 +437,7 @@ void MageAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock
     stage2Gain.setCurrentAndTargetValue(1.0f);
     stage3Gain.setCurrentAndTargetValue(1.0f);
     powerDrive.setCurrentAndTargetValue(1.0f);
+    arcaneMakeup.setCurrentAndTargetValue(1.0f);
     cleanGain.setCurrentAndTargetValue(1.0f);
     cleanPower.setCurrentAndTargetValue(1.0f);
     cleanMakeup.setCurrentAndTargetValue(1.0f);
@@ -462,9 +476,9 @@ void MageAudioProcessor::updateFilters(bool force)
         cleanPresence.setHighShelf(4500.0f, 0.6f, knobDb(lastPresence, 8.0f));
     if (changed(lastVoiceGain, p->gain->load()))
     {
-        const float over = juce::jmax(0.0f, lastVoiceGain - 5.8f);
-        thump.setPeak(80.0f, 0.5f, 12.0f - 1.2f * over);
-        voiceAir.setHighShelf(5000.0f, 0.7f, 6.2f - 1.8f * over);
+        const float over = juce::jmax(0.0f, arcaneDrive(lastVoiceGain) - 5.8f);
+        thump.setPeak(80.0f, 0.5f, 13.0f - 1.2f * over);
+        voiceAir.setHighShelf(5000.0f, 0.7f, 7.5f - 1.8f * over);
     }
     if (changed(lastDepth, p->depth->load()))
     {
@@ -646,13 +660,15 @@ void MageAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
 
     // ---- Oversampled amp: preamp -> tone stack -> power amp ----
     const float gainKnob = P.gain->load();
-    // Up to 5 the gain knob feels as it always has; above that the extra gain comes in
-    // fast for modern high-gain tones, with a third stage joining in.
-    const float hot = juce::jmax(0.0f, gainKnob - 5.0f);
-    const float top = juce::jmax(0.0f, gainKnob - 7.0f);   // the last three numbers really pile it on
-    stage1Gain.setTargetValue(dbToGain(4.0f + gainKnob * 2.6f + hot * 1.2f + top * 1.8f));
-    stage2Gain.setTargetValue(dbToGain(-4.0f + gainKnob * 2.2f + hot * 1.0f + top * 1.0f));
-    stage3Gain.setTargetValue(dbToGain(-14.0f + gainKnob * 1.8f + top * 0.6f));
+    // Arcane: see arcaneDrive(). Every stage clips a little instead of everything at once,
+    // so pick attack and the gaps between chugs survive at rhythm settings.
+    const float driveKnob = arcaneDrive(gainKnob);
+    const float hot = juce::jmax(0.0f, driveKnob - 5.0f);
+    stage1Gain.setTargetValue(dbToGain(4.0f + driveKnob * 2.6f + hot * 1.2f));
+    stage2Gain.setTargetValue(dbToGain(-4.0f + driveKnob * 2.2f + hot * 1.0f));
+    stage3Gain.setTargetValue(dbToGain(-14.0f + driveKnob * 1.8f));
+    // Less clipping is quieter; this gives most of that back without running out of headroom.
+    arcaneMakeup.setTargetValue(dbToGain(arcaneMakeupDb(gainKnob)));
     powerDrive.setTargetValue(dbToGain(-10.0f + P.master->load() * 1.6f));
     cleanGain.setTargetValue(dbToGain(-7.0f + gainKnob * 1.7f));
     cleanPower.setTargetValue(dbToGain(-5.0f + P.master->load() * 1.0f));
@@ -685,7 +701,7 @@ void MageAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
             x = presence.process(x);
             x = depth.process(x);
             x = voiceAir.process(voiceScoop.process(thump.process(voiceSub.process(x))));
-            arcane = x * 0.66f;
+            arcane = x * 0.66f * arcaneMakeup.getNextValue();
         }
         if (cm > 0.0f)
         {
