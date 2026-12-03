@@ -35,7 +35,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     {
         const auto& first = sounds()[(size_t)soundIndex(kits()[0].pads[(size_t)p])].settings;
         const String n = "Pad " + String(p + 1) + " ";
-        choice(padID(p, "Type"), n + "Type", { "Riser", "Drop", "Impact", "Atmos", "Arp", "Swallow" }, (int)first.type);
+        choice(padID(p, "Type"), n + "Type", { "Riser", "Drop", "Impact", "Atmos", "Arp", "Swallow", "Braam", "Machine" }, (int)first.type);
         choice(padID(p, "Length"), n + "Length", { "1 Beat", "2 Beats", "1 Bar", "2 Bars", "4 Bars", "8 Bars" }, first.length);
         layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "Tune"), 1 }, n + "Tune", -24, 24, first.tune,
             AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) { return (v > 0 ? "+" : "") + String(v); })));
@@ -87,6 +87,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     choice("stutter", "Stutter", { "Off", "1 Beat", "1 Bar", "2 Bars" }, 0);
     choice("tapeLength", "Tape Death", { "1 Beat", "2 Beats", "1 Bar", "2 Bars" }, 2);
     choice("tapeBuild", "Tape Death in Build", { "Off", "Into Hit", "On Hit" }, 0);
+    for (int p = 0; p < numPads; ++p)
+    {
+        const String n = "Pad " + String(p + 1) + " ";
+        const auto& first = sounds()[(size_t)soundIndex(kits()[0].pads[(size_t)p])].settings;
+        ranged(padID(p, "Ring"), n + "Ring Mod", { 0.0f, 1.0f }, first.ring, percent);
+        ranged(padID(p, "RingTone"), n + "Ring Tone", { 0.0f, 1.0f }, first.ringTone,
+               [hz](float v, int d) { return hz(20.0f * std::pow(150.0f, v), d); });
+        ranged(padID(p, "Reson"), n + "Resonator", { 0.0f, 1.0f }, first.reson, percent);
+        layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "ResonTune"), 1 }, n + "Resonator Tune", -24, 24, first.resonTune,
+            AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) { return (v > 0 ? "+" : "") + String(v); })));
+        ranged(padID(p, "Shift"), n + "Frequency Shift", { -1.0f, 1.0f }, first.shift,
+               [](float v, int) { const int f = roundToInt(1200.0f * v * std::abs(v)); return f == 0 ? String("OFF") : (f > 0 ? "+" : "") + String(f) + " Hz"; });
+        ranged(padID(p, "Crush"), n + "Crush", { 0.0f, 1.0f }, first.crush, percent);
+        ranged(padID(p, "Wobble"), n + "Wobble", { 0.0f, 1.0f }, first.wobble, percent);
+        choice(padID(p, "WobbleRate"), n + "Wobble Rate", { "1 Bar", "1/2", "1/4", "1/4 T", "1/8", "1/8 T", "1/16", "1/32" }, first.wobbleRate);
+        choice(padID(p, "WobbleTarget"), n + "Wobble Target", { "Pitch", "Filter", "Volume" }, (int)first.wobbleTarget);
+    }
+    ranged("chaos", "Chaos", { 0.0f, 1.0f }, 0.0f, percent);
+    ranged("doom", "Doom", { 0.0f, 1.0f }, 0.0f, percent);
     return layout;
 }
 
@@ -98,7 +117,10 @@ static std::vector<std::pair<juce::String, float>> valuesFor(int p, const PadSet
         { padID(p, "Space"), s.space }, { padID(p, "Width"), s.width }, { padID(p, "Level"), s.levelDb },
         { padID(p, "Sub"), s.sub }, { padID(p, "SubLength"), s.subSeconds }, { padID(p, "ArpSynth"), (float)s.arpSynth },
         { padID(p, "ArpPattern"), (float)s.arpPattern }, { padID(p, "ArpChord"), (float)s.arpChord },
-        { padID(p, "ArpRate"), (float)s.arpRate }, { padID(p, "Shape"), (float)s.shape } };
+        { padID(p, "ArpRate"), (float)s.arpRate }, { padID(p, "Shape"), (float)s.shape },
+        { padID(p, "Ring"), s.ring }, { padID(p, "RingTone"), s.ringTone }, { padID(p, "Reson"), s.reson },
+        { padID(p, "ResonTune"), (float)s.resonTune }, { padID(p, "Shift"), s.shift }, { padID(p, "Crush"), s.crush },
+        { padID(p, "Wobble"), s.wobble }, { padID(p, "WobbleRate"), (float)s.wobbleRate }, { padID(p, "WobbleTarget"), (float)s.wobbleTarget } };
     for (int m = 0; m < numMacros; ++m)
         v.push_back({ macroID(p, m), s.macro[(size_t)m] });
     return v;
@@ -148,6 +170,9 @@ OmenAudioProcessor::OmenAudioProcessor()
     presets.excludeFromPresets("key");
     presets.excludeFromPresets("tempo");
     presets.excludeFromPresets("conjure");
+    // The doom pad is something you play, so it's kept with the session and not in kits.
+    presets.excludeFromPresets("chaos");
+    presets.excludeFromPresets("doom");
     // Kits bring along the names of the user's own sounds in them, and the audio they swallowed.
     presets.setExtraState({ {}, "SoundNames",
         [this]() -> std::unique_ptr<juce::XmlElement>
@@ -204,6 +229,11 @@ OmenAudioProcessor::OmenAudioProcessor()
         d.arpSynth = raw(padID(p, "ArpSynth"));   d.arpPattern = raw(padID(p, "ArpPattern"));
         d.arpChord = raw(padID(p, "ArpChord"));   d.arpRate = raw(padID(p, "ArpRate"));
         d.conjured = raw(padID(p, "Conjured"));   d.shape = raw(padID(p, "Shape"));
+        d.ring = raw(padID(p, "Ring"));           d.ringTone = raw(padID(p, "RingTone"));
+        d.reson = raw(padID(p, "Reson"));         d.resonTune = raw(padID(p, "ResonTune"));
+        d.shift = raw(padID(p, "Shift"));         d.crush = raw(padID(p, "Crush"));
+        d.wobble = raw(padID(p, "Wobble"));       d.wobbleRate = raw(padID(p, "WobbleRate"));
+        d.wobbleTarget = raw(padID(p, "WobbleTarget"));
         for (int m = 0; m < numMacros; ++m)
             d.macro[(size_t)m] = raw(macroID(p, m));
     }
@@ -212,6 +242,7 @@ OmenAudioProcessor::OmenAudioProcessor()
     outputParam = raw("output");    buildParam = raw("buildPad");
     strengthParam = raw("conjure"); tapeParam = raw("tapeLength"); tapeBuildParam = raw("tapeBuild");
     silenceParam = raw("silence");  stutterParam = raw("stutter");
+    chaosParam = raw("chaos");      doomParam = raw("doom");
     for (int h = 0; h < numHits; ++h)
         hitParams[(size_t)h] = raw(hitID(h));
     midiLearn.loadDefault();
@@ -259,6 +290,15 @@ Settings OmenAudioProcessor::readSettings() const
         to.arpChord = i(from.arpChord);
         to.arpRate = i(from.arpRate);
         to.shape = (Shape)i(from.shape);
+        to.ring = f(from.ring);
+        to.ringTone = f(from.ringTone);
+        to.reson = f(from.reson);
+        to.resonTune = i(from.resonTune);
+        to.shift = f(from.shift);
+        to.crush = f(from.crush);
+        to.wobble = f(from.wobble);
+        to.wobbleRate = i(from.wobbleRate);
+        to.wobbleTarget = (WobbleTarget)i(from.wobbleTarget);
         to.clip = padClip[(size_t)p].load(std::memory_order_acquire);
     }
     s.key = i(keyParam);
@@ -272,6 +312,8 @@ Settings OmenAudioProcessor::readSettings() const
     s.stutter = i(stutterParam);
     s.tapeLength = i(tapeParam);
     s.tapeBuild = (TapeBuild)i(tapeBuildParam);
+    s.chaos = f(chaosParam);
+    s.doom = f(doomParam);
     return s;
 }
 

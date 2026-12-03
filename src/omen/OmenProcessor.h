@@ -21,8 +21,8 @@ constexpr int firstNote = 36, buildNote = firstNote + numPads, tapeNote = buildN
 inline juce::String noteName(int note) { return juce::MidiMessage::getMidiNoteName(note, true, true, 3); }
 } // namespace mage::omen
 
-// MAGE Omen: cinematic FX instrument (risers, drops, impacts, atmospheres, arps and
-// the user's own audio).
+// MAGE Omen: cinematic FX instrument (risers, drops, impacts, atmospheres, arps, braams,
+// machines and the user's own audio).
 class OmenAudioProcessor final : public juce::AudioProcessor, private juce::ValueTree::Listener
 {
 public:
@@ -129,11 +129,13 @@ private:
     struct PadParams
     {
         std::atomic<float> *type, *length, *tune, *variation, *drive, *filter, *space, *width, *level, *sound,
-                           *sub, *subLength, *arpSynth, *arpPattern, *arpChord, *arpRate, *conjured, *shape;
+                           *sub, *subLength, *arpSynth, *arpPattern, *arpChord, *arpRate, *conjured, *shape,
+                           *ring, *ringTone, *reson, *resonTune, *shift, *crush, *wobble, *wobbleRate, *wobbleTarget;
         std::array<std::atomic<float>*, mage::omen::numMacros> macro;
     };
     std::array<PadParams, mage::omen::numPads> padParams;
-    std::atomic<float> *keyParam, *tempoParam, *sizeParam, *toneParam, *outputParam, *buildParam, *strengthParam, *silenceParam, *stutterParam, *tapeParam, *tapeBuildParam;
+    std::atomic<float> *keyParam, *tempoParam, *sizeParam, *toneParam, *outputParam, *buildParam, *strengthParam, *silenceParam, *stutterParam, *tapeParam, *tapeBuildParam,
+                       *chaosParam, *doomParam;
     std::array<std::atomic<float>*, mage::omen::numHits> hitParams;
 
     mage::omen::Engine engine;

@@ -134,9 +134,11 @@ public:
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void setAccent(juce::Colour a) { accent = a; repaint(); }
+    void setSameSizeText(bool b) { sameSize = b; repaint(); }     // if one word has to shrink, they all do
 private:
     juce::StringArray labels;
     juce::Colour accent;
+    bool sameSize = false;
     int index = 0;
     std::unique_ptr<juce::ParameterAttachment> attachment;
 };
@@ -229,7 +231,7 @@ public:
 };
 
 // The brush mark and wordmark, tinted with the theme's gradient at paint time.
-enum class Logo { mark, wordmark, spellSigil, orbSigil, attunerSigil, omenSigil };
+enum class Logo { mark, wordmark, spellSigil, orbSigil, attunerSigil, omenSigil, familiarSigil, familiarFace };     // the face has no pupils
 void drawLogo(juce::Graphics&, Logo, juce::Rectangle<float> area);
 float logoAspect(Logo);
 

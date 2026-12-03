@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <vector>
 
-// MAGE Omen's sound engine: risers, drops, impacts, atmospheres and arps, all
+// MAGE Omen's sound engine: risers, drops, impacts, atmospheres, arps, braams and machines, all
 // synthesised, and Swallow, which makes the same kinds of thing out of the user's own audio.
 //
 // Engine is a plain object with no plugin or UI in it. The plugin runs one on the audio
@@ -15,10 +15,10 @@
 namespace mage::omen
 {
 constexpr int numPads = 8, numMacros = 6, numHits = 3;
-enum class Type { riser, drop, impact, atmosphere, arp, swallow };   // saved by number: only add at the end
-constexpr int numTypes = 6;
+enum class Type { riser, drop, impact, atmosphere, arp, swallow, braam, machine };   // saved by number: only add at the end
+constexpr int numTypes = 8;
 
-// What a swallowed sound does with its LENGTH (saved by number).
+// What a swallowed sound or a machine does with its LENGTH (saved by number).
 enum class Shape { rise, hit, hold, die };
 constexpr int numShapes = 4;
 
@@ -42,6 +42,11 @@ constexpr Chord chords[] = { { "Minor", 3, { 0, 3, 7, 0 } },      { "Major", 3, 
                              { "Diminished", 4, { 0, 3, 6, 9 } } };
 constexpr int numChords = (int)(sizeof(chords) / sizeof(chords[0]));
 
+// WARP: what the wobble moves, and how fast it goes, in cycles per beat (0 = one per bar). Saved by number.
+enum class WobbleTarget { pitch, filter, volume };
+constexpr int numWobbleRates = 8;
+constexpr double wobbleRates[numWobbleRates] = { 0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 8.0 };   // 1 bar, 1/2, 1/4, 1/4T, 1/8, 1/8T, 1/16, 1/32
+
 struct PadSettings
 {
     Type type = Type::riser;
@@ -59,13 +64,24 @@ struct PadSettings
     int arpSynth = 0, arpPattern = 0, arpChord = 0, arpRate = 2;
     Shape shape = Shape::rise;   // swallowed sounds: what it does with its length
     const Clip* clip = nullptr;  // swallowed sounds: what to play
+    // WARP, between the sound and its drive. All of it is off at 0.
+    float ring = 0.0f;           // 0..1 ring modulation
+    float ringTone = 0.4f;       // 0..1, 20 Hz to 3 kHz
+    float reson = 0.0f;          // 0..1 a tuned metal tube
+    int resonTune = 0;           // semitones above the key
+    float shift = 0.0f;          // -1..1 frequency shift (up to 1.2 kHz either way)
+    float crush = 0.0f;          // 0..1 bit and sample rate reduction
+    float wobble = 0.0f;         // 0..1
+    int wobbleRate = 4;          // index into wobbleRates
+    WobbleTarget wobbleTarget = WobbleTarget::filter;
+    float shake = 0.0f;          // 0..1 unsteady pitch; only the doom pad sets it
 };
 
-inline bool hasShape(Type t) { return t == Type::swallow; }
+inline bool hasShape(Type t) { return t == Type::swallow || t == Type::machine; }
 // What a pad does, whatever it's made of.
 inline bool risesToPeak(const PadSettings& p) { return p.type == Type::riser || p.type == Type::arp || (hasShape(p.type) && p.shape == Shape::rise); }
 inline bool holdsOn(const PadSettings& p)     { return p.type == Type::atmosphere || (hasShape(p.type) && p.shape == Shape::hold); }
-inline bool isHit(const PadSettings& p)       { return p.type == Type::impact || (hasShape(p.type) && p.shape == Shape::hit); }
+inline bool isHit(const PadSettings& p)       { return p.type == Type::impact || p.type == Type::braam || (hasShape(p.type) && p.shape == Shape::hit); }
 inline bool hasSub(const PadSettings& p)      { return p.type == Type::drop || isHit(p); }
 
 // Tape death as part of Build and hit (saved by number): the build slows to a stop as the hits
@@ -84,6 +100,7 @@ struct Settings
     int stutter = 0;                          // how long before the gap the build starts to stutter (see stutterInBeats)
     int tapeLength = 2;                       // how long TAPE DEATH takes (index into lengthInBeats)
     TapeBuild tapeBuild = TapeBuild::off;     // whether Build and hit has one of its own
+    float chaos = 0.0f, doom = 0.0f;          // the doom pad, 0..1 each: both at 0 leaves everything alone (see doomed)
 };
 
 struct Transport
@@ -125,6 +142,64 @@ inline double hermite(double a, double b, double c, double d, double t)
     return ((c3 * t + c2) * t + c1) * t + b;
 }
 
+// The doom pad moves many knobs at once. CHAOS makes every sound wilder and less steady, DOOM makes
+// it heavier, darker and bigger. A knob that's already further that way stays where it is, and
+// nothing that decides when a sound peaks or lands is touched.
+inline Settings doomed(Settings s)
+{
+    const float c = std::min(1.0f, std::max(0.0f, s.chaos)), d = std::min(1.0f, std::max(0.0f, s.doom));
+    if (c <= 0.0f && d <= 0.0f) return s;
+    const auto up = [](float& v, float target, float amount) { if (target > v) v += (target - v) * amount; };
+    // Roughly how much louder the drive, the reverb and an atmosphere's layers make a sound, in dB.
+    const auto driven = [](float a)
+    {
+        const double g = 1.0 + a * a * 40.0;
+        return 20.0 * std::log10(mix(1.0, g * 0.55 / std::tanh(0.55 * g), std::min(1.0, a * 10.0)));
+    };
+    const auto loudness = [&](const PadSettings& p)
+    {
+        double sum = 0.01;
+        for (int i = 0; i < 4; ++i) sum += p.macro[(size_t)i] * p.macro[(size_t)i];
+        return driven(p.drive) * 0.25 + p.space * 7.0 + (p.type == Type::atmosphere ? 8.0 * std::log10(sum) : 0.0);
+    };
+    for (auto& p : s.pads)
+    {
+        auto& m = p.macro;
+        const double before = loudness(p);
+        switch (p.type)
+        {
+            case Type::riser:      up(m[0], 1.0f, c); up(m[2], 1.0f, c); up(m[3], 0.85f, c); up(m[4], 0.9f, c); up(m[1], 0.7f, d); break;
+            case Type::drop:       up(m[0], 1.0f, c); up(m[3], 1.0f, c); up(m[2], 0.8f, d); up(m[4], 0.75f, d); up(m[5], 0.9f, d); break;
+            case Type::impact:     up(m[1], 1.0f, c); up(m[2], 0.9f, c); up(m[5], 1.0f, c);
+                                   up(m[0], 1.0f, d); up(m[3], 0.85f, d); up(m[4], 1.0f, d); break;
+            case Type::atmosphere: up(m[2], 0.6f, c); up(m[3], 1.0f, c); up(m[4], 1.0f, c); up(m[0], 1.0f, d); up(m[5], 0.6f, d); break;
+            case Type::arp:        up(m[2], 0.8f, c); up(m[3], 1.0f, c); up(m[5], 1.0f, c); up(m[1], 0.7f, c); break;
+            case Type::braam:      up(m[0], 0.95f, c); up(m[1], 1.0f, c); up(m[2], 1.0f, d); up(m[4], 0.7f, d); break;
+            case Type::machine:    up(m[1], 0.9f, c); up(m[3], 0.9f, c); up(m[5], 1.0f, c); up(m[0], 1.0f, d); break;
+            case Type::swallow:    up(m[1], 0.8f, c); up(m[2], 0.7f, c); up(m[4], 0.9f, c); up(m[3], 1.0f, d); break;
+        }
+        p.shake = c;
+        up(p.width, 1.7f, c);
+        up(p.drive, 0.35f, c);
+        up(p.drive, 0.7f, d);
+        const float closed = risesToPeak(p) ? 4000.0f : 2200.0f;
+        if (p.filterHz > closed) p.filterHz *= std::pow(closed / p.filterHz, d);
+        up(p.space, 0.65f, d);
+        if (hasSub(p))
+        {
+            up(p.sub, 0.9f, d);
+            up(p.subSeconds, 4.0f, d);
+        }
+        // Bigger should come from the sound more than from the volume.
+        static constexpr float trimC[numTypes] = { 0.0f, 0.0f, 0.0f, 1.5f, 1.5f, 0.0f, 1.5f, 2.0f },
+                               trimD[numTypes] = { 0.0f, -1.0f, -1.0f, 2.5f, 2.0f, -1.0f, 2.0f, 1.0f };
+        p.levelDb -= (float)(loudness(p) - before) + trimC[(int)p.type] * c + trimD[(int)p.type] * d;
+    }
+    up(s.spaceSize, 0.9f, d);
+    if (s.spaceTone > 0.25f) s.spaceTone += (0.25f - s.spaceTone) * d;
+    return s;
+}
+
 // ---------------------------------------------------------------------------
 struct Random
 {
@@ -158,6 +233,7 @@ struct Svf   // topology-preserving state-variable filter
 {
     double a1 = 1, a2 = 0, a3 = 0, k = 1, ic1 = 0, ic2 = 0, lp = 0, bp = 0, hp = 0;
     void reset() { ic1 = ic2 = 0; }
+    void settle(double x) { ic1 = 0; ic2 = x; }      // as if x had been coming in for a while
     void set(double hz, double q, double sr)
     {
         const double g = std::tan(pi * std::min(std::max(hz, 10.0), sr * 0.47) / sr);
@@ -257,6 +333,33 @@ struct Shaper
     }
 };
 
+// Moves every frequency by the same number of Hz (two all-pass chains 90 degrees apart, by Olli Niemitalo).
+struct Shifter
+{
+    struct Chain
+    {
+        double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        double tick(double x, double a2)
+        {
+            const double y = a2 * (x + y2) - x2;
+            x2 = x1; x1 = x; y2 = y1; y1 = y;
+            return y;
+        }
+    };
+    Chain a[4], b[4];
+    double held = 0.0;
+    double tick(double x, double c, double s)
+    {
+        static constexpr double ka[4] = { 0.6923878, 0.9360654322959, 0.9882295226860, 0.9987488452737 };
+        static constexpr double kb[4] = { 0.4021921162426, 0.8561710882420, 0.9722909545651, 0.9952884791278 };
+        double i = x, q = x;
+        for (int k = 0; k < 4; ++k) { i = a[k].tick(i, ka[k] * ka[k]); q = b[k].tick(q, kb[k] * kb[k]); }
+        const double delayed = held;
+        held = i;
+        return delayed * c + q * s;
+    }
+};
+
 // ---------------------------------------------------------------------------
 // One playing sound.
 class Voice
@@ -287,6 +390,7 @@ public:
         lenBeats = lengthInBeats(p.length, t.beatsPerBar) - beatsShorter;
         shape = p.shape;
         clip = p.clip;
+        rises = risesToPeak(p);
         vel = 0.25 + 0.75 * clamp01(velocity);
         rng.seed((uint32_t)p.variation * 7919u + (uint32_t)type * 104729u);
         for (int i = 0; i < numMacros; ++i) m[i] = p.macro[(size_t)i];
@@ -299,12 +403,19 @@ public:
         subAmt = p.sub;
         subSeconds = p.subSeconds;
         subGlide = 1.0 - std::exp(-1.0 / (0.012 * sr));
+        clickFall = std::exp(-1.0 / (0.005 * sr));
         for (auto& f : pink) f.prepare(sr);
         for (auto& f : sideHp) f.set(130.0, sr);
         for (auto& w : wander) w.start(rng);
+        shakeRng.seed((uint32_t)p.variation * 6271u + 17u);      // its own, so it doesn't change the rest of the sound
+        shakeWander.start(shakeRng);
         setUp();
         control(p, key, t, true);
     }
+
+    // Memory for RESON (two channels, `size` samples each). The engine owns it.
+    void lend(float* memory, int size) { tube = memory; tubeSize = size; }
+    static int tubeSizeFor(double sampleRate) { return (int)(sampleRate / 15.0) + 8; }
 
     void release() { held = false; }
     void fadeOut(double seconds)
@@ -327,7 +438,7 @@ public:
                 control(p, key, t, false);
             }
             double l = 0.0, r = 0.0;
-            switch (type)
+            if (!ringing) switch (type)
             {
                 case Type::riser:      riser(l, r); break;
                 case Type::drop:       drop(l, r, inc); break;
@@ -335,7 +446,18 @@ public:
                 case Type::atmosphere: atmosphere(l, r); break;
                 case Type::arp:        arp(l, r, t); break;
                 case Type::swallow:    swallow(l, r); break;
+                case Type::braam:      braam(l, r, t); break;
+                case Type::machine:    machine(l, r, inc); break;
             }
+            if (!on && reson > 0.0005 && tubeLevel > 1.0e-4 && fadeStep <= 0.0)
+            {
+                on = ringing = true;                // the sound is over, but the tube still rings
+                ringFrom = time;
+                subEnv = 0.0;
+            }
+            if (ringing && (tubeLevel < 3.0e-5 || time > ringFrom + 3.0) && fadeStep <= 0.0)
+                fadeStep = 1.0 / (0.01 * sr);
+            warp(l, r);
             pos += inc;
             time += 1.0 / sr;
 
@@ -344,17 +466,31 @@ public:
             {
                 const double g = 1.0 + driveAmt * driveAmt * 40.0, w = std::min(1.0, driveAmt * 10.0);
                 const double comp = 0.55 / std::tanh(0.55 * g);
+                if (!driving && time > 0.01)        // turned up mid-sound: carry on from where the sound is
+                {
+                    shaper[0].x1 = l * g;
+                    shaper[1].x1 = r * g;
+                }
+                driving = true;
                 l = mix(l, shaper[0].tick(l * g) * comp, w);
                 r = mix(r, shaper[1].tick(r * g) * comp, w);
             }
+            else
+                driving = false;
             if (filterOn)
             {
+                if (!filtering && time > 0.01)
+                {
+                    tone[0].settle(l);
+                    tone[1].settle(r);
+                }
                 tone[0].tick(l); l = tone[0].lp;
                 tone[1].tick(r); r = tone[1].lp;
             }
+            filtering = filterOn;
             const double mid = 0.5 * (l + r);
             const double side = sideHp[0].hp(0.5 * (l - r)) * width;   // lows stay in the middle
-            double g = gain * fade * swell;
+            double g = gain * fade * swell * wobbleGain;
             if (fadeStep > 0.0)
             {
                 fade -= fadeStep;
@@ -386,6 +522,8 @@ private:
             case Type::impact: return 0.60;
             case Type::arp:    return 0.50;
             case Type::swallow: return 0.50;
+            case Type::braam:   return 0.55;
+            case Type::machine: return 0.50;
             case Type::atmosphere: break;
         }
         return 0.36;
@@ -439,7 +577,14 @@ private:
             burstAt[1] = rng.range(0.007, 0.014);
             burstAt[2] = rng.range(0.018, 0.032);
         }
-        else if (hasShape(type) && shape == Shape::hold)
+        else if (type == Type::machine)
+        {
+            // Cogs: they ring briefly when a tooth lands on them.
+            const double base = 310.0 * std::pow(2.0, 0.4 * rng.bi());
+            for (int i = 0; i < maxPartials; ++i)
+                partials[i].set(std::min(base * ratio[i], sr * 0.42), sr, (0.030 + 0.075 * partDecay[i]) / (1.0 + 0.05 * i), 0.0, 0.0);
+        }
+        if (hasShape(type) && shape == Shape::hold)
             ampStep = 0.0;
     }
 
@@ -455,11 +600,19 @@ private:
         smooth(send, p.space, jump);
         smooth(subAmt, p.sub, jump);
         subSeconds = p.subSeconds;
-        filterOn = cutoff < 19900.0;
-        if (filterOn)
-            for (auto& f : tone) f.set(cutoff, 0.75, sr);
-
         const double dt = controlStep / sr;
+        const double lfo = controlWarp(p, t, jump);
+        const double closed = cutoff * (wobbleOn == (int)WobbleTarget::filter ? std::pow(2.0, -6.0 * wobbleAmt * lfo) : 1.0);
+        filterOn = closed < 19900.0;
+        if (filterOn)
+            for (auto& f : tone) f.set(std::max(60.0, closed), 0.75 + (wobbleOn == (int)WobbleTarget::filter ? 1.2 * wobbleAmt : 0.0), sr);
+
+        // Whatever rises still arrives in tune.
+        smooth(shake, p.shake, jump);
+        const double wobble = shakeWander.tick(shakeRng, (2.0 + 5.0 * shake) * dt);
+        bent = shake < 1.0e-6 ? 0.0 : 1.4 * shake * wobble * (risesToPeak(p) ? std::sqrt(1.0 - progress()) : 0.6);
+        pitchWobble = wobbleOn == (int)WobbleTarget::pitch ? -12.0 * wobbleAmt * wobbleAmt * lfo : 0.0;
+        if (pitchWobble != 0.0) bent += pitchWobble;
         switch (type)
         {
             case Type::riser:      controlRiser(t); break;
@@ -468,7 +621,329 @@ private:
             case Type::atmosphere: controlAtmosphere(p, t, dt); break;
             case Type::arp:        controlArp(p); break;
             case Type::swallow:    controlSwallow(p, t, dt); break;
+            case Type::braam:      controlBraam(dt); break;
+            case Type::machine:    controlMachine(t, dt); break;
         }
+    }
+
+    // ---- WARP ----
+    // Returns where the wobble is: 0 = the sound as it is, 1 = as far as it goes. Counted back from
+    // the peak for whatever rises, so the peak is always at full strength.
+    double controlWarp(const PadSettings& p, const Transport& t, bool jump)
+    {
+        smooth(ring, p.ring, jump);
+        smooth(ringTone, p.ringTone, jump);
+        smooth(reson, p.reson, jump);
+        smooth(resonTune, p.resonTune, jump);
+        smooth(shift, p.shift, jump);
+        smooth(crush, p.crush, jump);
+        smooth(wobbleAmt, p.wobble, jump);
+        if (ring > 0.0005) ringInc = 20.0 * std::pow(150.0, ringTone) / sr;
+        if (std::abs(shift) > 0.02) shiftInc = twoPi * 1200.0 * shift * std::abs(shift) / sr;
+        if (reson > 0.0005)
+        {
+            const double loop = sr / noteHz(48 + root + resonTune), t60 = 0.12 * std::pow(2.0, reson * 4.3);               // 0.12 .. 2.4 s
+            tubeBack = std::pow(10.0, -3.0 * loop / sr / t60);
+            tubeIn = std::sqrt(1.0 - tubeBack * tubeBack);
+            tubeDamp = 1.0 - std::exp(-twoPi * std::min(0.45, (2500.0 + 6000.0 * reson) / sr));
+            tubeDelay = std::min((double)tubeSize - 4.0, loop - (1.0 - tubeDamp) / tubeDamp);      // the damping is late too
+        }
+        wobbleOn = wobbleAmt > 0.0005 ? (int)p.wobbleTarget : -1;
+        wobbleRate = wobbleRates[(size_t)std::min(std::max(p.wobbleRate, 0), numWobbleRates - 1)];
+        if (wobbleRate <= 0.0) wobbleRate = 1.0 / std::max(1.0, t.beatsPerBar);
+        return wobbleOn < 0 ? 0.0 : 0.5 - 0.5 * std::cos(twoPi * wobbleRate * (rises ? std::max(0.0, lenBeats - pos) : pos));
+    }
+
+    void warp(double& l, double& r)
+    {
+        if (ring > 0.0005)
+        {
+            ringPhase += ringInc;
+            if (ringPhase >= 1.0) ringPhase -= 1.0;
+            const double c = 1.0 - ring + ring * 1.3 * std::sin(twoPi * ringPhase);
+            l *= c;
+            r *= c;
+        }
+        if (std::abs(shift) > 0.02)
+        {
+            if (!shifting) { shifters[0] = shifters[1] = Shifter(); shifting = true; }
+            shiftPhase += shiftInc;
+            if (shiftPhase > twoPi) shiftPhase -= twoPi;
+            if (shiftPhase < 0.0) shiftPhase += twoPi;
+            const double c = std::cos(shiftPhase), q = std::sin(shiftPhase), w = std::min(1.0, (std::abs(shift) - 0.02) * 25.0);
+            l = mix(l, shifters[0].tick(l, c, q), w);
+            r = mix(r, shifters[1].tick(r, c, q), w);
+        }
+        else
+            shifting = false;
+        if (reson > 0.0005 && tube != nullptr)
+        {
+            if (!tubeOn)
+            {
+                std::fill(tube, tube + 2 * tubeSize, 0.0f);
+                tubeOn = true;
+                tubeWrite = 0;
+                tubeNow = tubeDelay;
+                tubeFeed = time < 0.002 ? 1.0 : 0.0;                // switched on halfway through: fade in, so nothing clicks
+                tubeLow[0] = tubeLow[1] = tubeLevel = 0.0;
+            }
+            tubeNow += 0.002 * (tubeDelay - tubeNow);
+            tubeFeed = std::min(1.0, tubeFeed + 1.0 / (0.02 * sr));
+            double x[2] = { l, r }, loud = 0.0;
+            for (int c = 0; c < 2; ++c)
+            {
+                float* b = tube + c * tubeSize;
+                double at = tubeWrite - tubeNow;
+                while (at < 0.0) at += tubeSize;
+                const int i0 = std::min((int)at, tubeSize - 1), i1 = i0 + 1 < tubeSize ? i0 + 1 : 0;
+                const double d = mix(b[i0], b[i1], at - i0);
+                tubeLow[c] += tubeDamp * (d - tubeLow[c]);
+                b[tubeWrite] = (float)(x[c] * tubeIn * tubeFeed + tubeLow[c] * tubeBack + 1.0e-20);
+                const double wet = std::tanh(tubeLow[c] * 1.5);
+                loud = std::max(loud, std::abs(wet));
+                x[c] = x[c] * (1.0 - 0.85 * reson) + wet * std::min(1.0, reson * 2.5);
+            }
+            if (++tubeWrite >= tubeSize) tubeWrite = 0;
+            tubeLevel = std::max(loud, tubeLevel * (1.0 - 1.0 / (0.04 * sr)));
+            l = x[0];
+            r = x[1];
+        }
+        else
+            tubeOn = false;
+        if (crush > 0.0005)
+        {
+            // Fewer bits, and samples held longer: 24 kHz down to 900 Hz.
+            crushPhase += 24000.0 * std::pow(2.0, -4.7 * crush) / sr;
+            if (crushPhase >= 1.0)
+            {
+                crushPhase = crushPhase >= 2.0 ? 0.0 : crushPhase - 1.0;
+                // The steps are closer together where it's quiet, so a swell doesn't start with nothing.
+                const double steps = std::pow(2.0, 9.0 - 6.8 * crush);
+                const auto step = [steps](double x)
+                {
+                    const double y = std::round(std::sqrt(std::abs(x)) * steps) / steps;
+                    return x < 0.0 ? -y * y : y * y;
+                };
+                crushed[0] = step(l);
+                crushed[1] = step(r);
+            }
+            const double w = std::min(1.0, crush * 10.0);
+            l = mix(l, crushed[0], w);
+            r = mix(r, crushed[1], w);
+        }
+        if (wobbleOn == (int)WobbleTarget::volume || wobbleGain < 1.0)
+        {
+            const double x = wobbleRate * (rises ? std::max(0.0, lenBeats - pos) : pos);
+            const double to = wobbleOn == (int)WobbleTarget::volume ? 1.0 - wobbleAmt * (0.5 - 0.5 * std::cos(twoPi * x)) : 1.0;
+            wobbleGain += (1.0 - std::exp(-1.0 / (0.0015 * sr))) * (to - wobbleGain);
+            if (to >= 1.0 && wobbleGain > 0.99999) wobbleGain = 1.0;
+        }
+    }
+
+    // ---- Braam: BITE, GROWL, STACK, SWELL, BEND, PULSE ----
+    void controlBraam(double dt)
+    {
+        // PULSE blasts again every 2 beats, every beat or every half beat.
+        blastBeats = m[5] < 0.05 ? 0.0 : m[5] < 0.40 ? 2.0 : m[5] < 0.75 ? 1.0 : 0.5;
+        if (blastBeats >= lenBeats) blastBeats = 0.0;
+        const double late = clamp01((progress() - 0.55) / 0.45);
+        droop = -12.0 * m[4] * late * late - 0.9 * std::exp(-time / 0.045);
+        const double rough = 27.0 * (1.0 + 0.25 * wander[0].tick(rng, 2.5 * dt));
+        growlPhase += rough * dt;
+        growlPhase -= std::floor(growlPhase);
+        const double throat = std::sin(twoPi * growlPhase);
+        growl = 1.0 - 0.45 * m[1] * (0.5 - 0.5 * throat);
+        const double open = blast * (0.75 + 0.25 * blastFade);
+        const double fc = 120.0 * std::pow(2.0, (1.8 + 4.2 * m[0]) * open + 1.3 * m[1] * throat * open);
+        for (int c = 0; c < 2; ++c)
+        {
+            filt[c].set(std::min(fc, 16000.0), 1.1, sr);
+            filt[2 + c].set(std::min(fc * 1.5, 18000.0), 0.7, sr);
+            filt[4 + c].set(700.0 + 1800.0 * m[0], 0.8, sr);
+        }
+        // Octaves and fifths on the key note. The last four come in with STACK.
+        static constexpr double notesUp[maxSaws] = { 0, 0, 12, 12, 12, 24, 12, 19, 24, 31 };
+        for (int i = 0; i < maxSaws; ++i)
+            sawInc[i] = noteHz(24 + root + bent + droop + notesUp[i]) * std::pow(2.0, detune[i] * (7.0 + 9.0 * m[2]) / 1200.0) / sr;
+        subInc = noteHz(24 + root + bent + droop) / sr;
+    }
+
+    void braam(double& l, double& r, const Transport& t)
+    {
+        const bool over = pos >= lenBeats - 1.0e-9;
+        const double stretch = blastBeats > 0.0 ? blastBeats : lenBeats;
+        const double into = over ? stretch : pos - std::floor(pos / stretch + 1.0e-9) * stretch, at = clamp01(into / stretch);
+        if (!over)
+        {
+            const double swellBeats = 0.7 * m[3] * stretch, seconds = std::max(0.0, into) * 60.0 / t.bpm;
+            double to = std::min(1.0, seconds / 0.008);
+            if (swellBeats > 0.01)
+            {
+                const double k = 3.5, x = std::min(1.0, into / swellBeats);
+                to *= mix(std::min(1.0, (1.0 - m[3]) * (1.0 - m[3])), 1.0, (std::exp(k * x) - 1.0) / (std::exp(k) - 1.0));
+            }
+            blastFade = std::exp(-1.1 * std::max(0.0, into - swellBeats) / stretch);
+            to *= blastFade;
+            if (blastBeats > 0.0) to *= std::min(1.0, (1.0 - at) / 0.14);          // a breath between blasts
+            blast += (1.0 - std::exp(-1.0 / (0.003 * sr))) * (to - blast);
+        }
+        else
+        {
+            blast *= std::exp(-1.0 / (0.11 * sr));
+            landed += 1.0 / sr;
+            if (blast < 3.0e-5 && (subAmt < 0.001 || subFade(landed) <= 0.0)) { on = false; return; }
+        }
+        phase += subInc;
+        if (phase >= 1.0) phase -= 1.0;
+        subSine = std::sin(twoPi * phase) * 0.7;
+        subEnv = over ? subFade(landed) * subHeld : (subHeld = std::min(1.0, blast * 1.4));
+
+        double bl = 0.0, br = 0.0;
+        for (int i = 0; i < maxSaws; ++i)
+        {
+            const double v = saws[i].tick(sawInc[i]) * (i < 6 ? 1.0 : 1.25 * m[2]);
+            bl += v * sawL[i];
+            br += v * sawR[i];
+        }
+        const double push = 1.4 + 2.2 * m[0] + 1.2 * m[1];
+        filt[0].tick(bl * 0.22); filt[1].tick(br * 0.22);
+        filt[2].tick(throatShaper[0].tick(filt[0].lp * push));
+        filt[3].tick(throatShaper[1].tick(filt[1].lp * push));
+        filt[4].tick(noise()); filt[5].tick(noise());
+        const double breath = 0.10 * m[0] + 0.14 * m[1], level2 = blast * growl;
+        l = (filt[2].lp + filt[4].bp * breath * blast) * level2;
+        r = (filt[3].lp + filt[5].bp * breath * blast) * level2;
+    }
+
+    // ---- Machine: MOTOR, GEARS, SIREN, SCRAPE, SPEED, RUST ----
+    void controlMachine(const Transport& t, double dt)
+    {
+        controlHold(t);
+        const double at = progress(), jitter = wander[0].tick(rng, 5.0 * dt) * m[5];
+        // How fast it's turning: it arrives at full speed on the peak, or runs down to nothing.
+        turning = shape == Shape::rise ? mix(0.12, 1.0, std::pow(at, 1.3)) : shape == Shape::hit ? 1.0 - 0.6 * at
+                : shape == Shape::die ? std::pow(1.0 - at, 0.8) : 1.0;
+        tapeSpeed = shape == Shape::die ? turning : 1.0;
+        static constexpr double teeth[4] = { 1.0, 2.0, 4.0, 8.0 }, wail[4] = { 8.0, 4.0, 2.0, 1.0 };
+        const int gearing = std::min(3, (int)(m[4] * 4.0));
+        toothRate = teeth[gearing];
+        const double settled = rises ? 1.0 - at : 1.0;
+
+        // Motor: a growling engine on the key note. Its pistons shake it.
+        const double motorHz = noteHz(24 + root + bent + 0.8 * jitter * settled) * turning;
+        static constexpr double gearRatio[4] = { 1.0, 1.0, 2.0, 3.0 };
+        for (int i = 0; i < 4; ++i)
+            sawInc[i] = motorHz * gearRatio[i] * std::pow(2.0, detune[i] * 9.0 / 1200.0) / sr;
+        pistonInc = motorHz * 0.25 / sr;
+
+        // Siren: wails between the key note and its fifth, or rides the speed.
+        double up = 0.0;
+        if (shape == Shape::hold) up = 7.0 * (0.5 - 0.5 * std::cos(twoPi * pos / wail[gearing]));
+        if (shape == Shape::rise) up = -24.0 * std::pow(1.0 - at, 1.2);
+        if (shape == Shape::hit)  up = -12.0 * at;
+        const double sirenHz = noteHz(60 + root + bent + up + 0.5 * jitter * settled) * (shape == Shape::die ? std::max(0.02, turning) : 1.0);
+        for (int i = 4; i < 8; ++i)
+            sawInc[i] = sirenHz * (i == 7 ? 0.5 : 1.0) * std::pow(2.0, detune[i] * 11.0 / 1200.0) / sr;
+
+        for (int c = 0; c < 2; ++c)
+        {
+            filt[c].set(std::max(90.0, (500.0 + 2200.0 * m[5]) * (0.35 + 0.65 * turning)), 1.0, sr);
+            filt[2 + c].set(std::max(120.0, sirenHz * 2.2), 0.9, sr);
+            for (int k = 0; k < 3; ++k)
+            {
+                static constexpr double squeal[3] = { 1150.0, 2650.0, 4700.0 };
+                const double drift = wander[1 + k].tick(rng, (1.5 + 1.1 * k) * dt);
+                filt[4 + c * 3 + k].set(squeal[k] * std::pow(2.0, 0.8 * drift + 0.05 * c) * (0.4 + 0.6 * turning), 18.0 - 8.0 * m[5], sr);
+            }
+            filt[10 + c].set(3200.0, 0.8, sr);
+        }
+        // Metal dragged over metal catches and slips.
+        const double grab = wander[5].tick(rng, (6.0 + 14.0 * m[4]) * dt) * 0.5 + 0.5;
+        slip = 0.15 + 0.85 * grab * grab;
+    }
+
+    void machine(double& l, double& r, double inc)
+    {
+        const double env = shapeEnvelope(0.30);
+        if (!on) return;
+
+        // Teeth land on the grid. A rise doubles its speed twice on the way; a dying machine's teeth slow down.
+        long tooth = 0;
+        if (shape == Shape::rise)
+        {
+            const double p = progress(), rate = toothRate * (p < 0.5 ? 0.5 : p < 0.75 ? 1.0 : 2.0);
+            tooth = -(long)std::ceil(std::max(0.0, lenBeats - pos) * rate - 1.0e-6) + (p < 0.5 ? 0 : p < 0.75 ? 1000000 : 2000000);
+        }
+        else if (shape == Shape::die) { toothAt += inc * toothRate * turning; tooth = (long)toothAt; }
+        else tooth = (long)std::floor(pos * toothRate + 1.0e-6);
+        if (tooth != lastTooth && pos < lenBeats + (shape == Shape::hold ? 1.0e9 : -1.0e-6))
+        {
+            lastTooth = tooth;
+            const double hard = (tooth % 4 == 0 ? 1.0 : 0.62) * (1.0 - 0.5 * m[5] * rng.uni());
+            for (int i = 0; i < maxPartials; ++i)
+                partials[i].re += hard * std::pow(1.0 + i, -0.35) * rng.range(0.5, 1.0);
+            click = hard;
+        }
+        click *= clickFall;
+
+        double ml = 0.0, mr = 0.0, sl = 0.0, sr2 = 0.0;
+        if (m[0] > 0.001)
+        {
+            pistonAt += pistonInc;
+            if (pistonAt >= 1.0) pistonAt -= 1.0;
+            const double beat = 0.45 + 0.55 * std::pow(0.5 + 0.5 * std::sin(twoPi * pistonAt), 2.0);
+            for (int i = 0; i < 4; ++i)
+            {
+                const double v = saws[i].tick(sawInc[i]) * (i == 3 ? 0.5 : 1.0);
+                ml += v * sawL[i];
+                mr += v * sawR[i];
+            }
+            filt[0].tick(ml * 0.45 * beat + 0.10 * noise() * m[5]); filt[1].tick(mr * 0.45 * beat + 0.10 * noise() * m[5]);
+            l += throatShaper[0].tick(filt[0].lp * (1.5 + 2.5 * m[5])) * m[0] * 0.75;
+            r += throatShaper[1].tick(filt[1].lp * (1.5 + 2.5 * m[5])) * m[0] * 0.75;
+        }
+        if (m[1] > 0.001)
+        {
+            double gl = 0.0, gr = 0.0;
+            for (int i = 0; i < maxPartials; ++i)
+            {
+                const double v = partials[i].tick();
+                gl += v * partL[i];
+                gr += v * partR[i];
+            }
+            filt[10].tick(noise()); filt[11].tick(noise());
+            l += (gl * 0.34 + filt[10].bp * click * 2.0) * m[1];
+            r += (gr * 0.34 + filt[11].bp * click * 2.0) * m[1];
+        }
+        if (m[2] > 0.001)
+        {
+            for (int i = 4; i < 8; ++i)
+            {
+                const double v = saws[i].tick(sawInc[i]);
+                sl += v * sawL[i];
+                sr2 += v * sawR[i];
+            }
+            filt[2].tick(sl * 0.4); filt[3].tick(sr2 * 0.4);
+            l += (filt[2].lp * 0.55 + filt[2].bp * 0.45) * m[2] * 0.8;
+            r += (filt[3].lp * 0.55 + filt[3].bp * 0.45) * m[2] * 0.8;
+        }
+        if (m[3] > 0.001)
+        {
+            const double nl = noise(), nr = noise();
+            double a = 0.0, b = 0.0;
+            for (int k = 0; k < 3; ++k)
+            {
+                filt[4 + k].tick(nl);
+                filt[7 + k].tick(nr);
+                a += filt[4 + k].bp;
+                b += filt[7 + k].bp;
+            }
+            slipNow += 0.004 * (slip - slipNow);
+            l += a * slipNow * m[3] * 2.0;
+            r += b * slipNow * m[3] * 2.0;
+        }
+        l *= env;
+        r *= env;
     }
 
     // ---- Riser: CLIMB, TONE, BRIGHT, STUTTER, REVERSE, SWELL ----
@@ -484,7 +959,7 @@ private:
             filt[4 + c].set(mix(1500.0, 5000.0, m[2]), 0.6, sr);
         }
         // The pitch climbs into the key note and arrives exactly at the peak.
-        const double hz = noteHz(60 + root - 36.0 * m[0] * std::pow(1.0 - p, 1.15));
+        const double hz = noteHz(60 + root + bent - 36.0 * m[0] * std::pow(1.0 - p, 1.15));
         const double spread = 16.0;
         for (int i = 0; i < maxSaws; ++i)
             sawInc[i] = hz * (i % 5 == 4 ? 0.5 : i % 5 == 3 ? 2.0 : 1.0) * std::pow(2.0, detune[i] * spread / 1200.0) / sr;
@@ -578,7 +1053,7 @@ private:
         const double p = progress();
         const double k = 0.5 + 7.0 * m[1];                   // higher = falls away sooner
         const double shapeNow = (std::exp(-k * p) - std::exp(-k)) / (1.0 - std::exp(-k));
-        const double hz = noteHz(24 + root + 48.0 * m[0] * shapeNow) * (1.0 + 3.0 * m[3] * std::exp(-time / 0.012));
+        const double hz = noteHz(24 + root + pitchWobble + 48.0 * m[0] * shapeNow) * (1.0 + 3.0 * m[3] * std::exp(-time / 0.012));
         phase += hz / sr;
         if (phase >= 1.0) phase -= 1.0;
         const double s = std::sin(twoPi * phase);
@@ -604,9 +1079,9 @@ private:
         filt[0].tick(noise()); filt[1].tick(noise());
         const double rum = m[5] * rumble * 3.2 * std::min(1.0, time / 0.05);
         filt[2].tick(noise());
-        const double click = m[3] * filt[2].bp * 1.1 * std::exp(-time / 0.007);
-        l = (sub * 0.72 + filt[0].lp * rum) * loud + click;
-        r = (sub * 0.72 + filt[1].lp * rum) * loud + click;
+        const double knock = m[3] * filt[2].bp * 1.1 * std::exp(-time / 0.007);
+        l = (sub * 0.72 + filt[0].lp * rum) * loud + knock;
+        r = (sub * 0.72 + filt[1].lp * rum) * loud + knock;
     }
 
     // ---- Impact: WEIGHT, CRACK, METAL, TAIL, SIZE, DEBRIS ----
@@ -628,7 +1103,7 @@ private:
         const double attack = std::min(1.0, time / 0.0008);
 
         // Body: a fast fall onto the key note.
-        const double f = noteHz(24 + root) * (1.0 + (3.0 + 4.0 * m[4]) * std::exp(-time / 0.026));
+        const double f = noteHz(24 + root + pitchWobble) * (1.0 + (3.0 + 4.0 * m[4]) * std::exp(-time / 0.026));
         phase += f / sr;
         if (phase >= 1.0) phase -= 1.0;
         const double bodyTau = mix(0.07, 0.24, m[4]) + 0.35 * tau;
@@ -701,7 +1176,7 @@ private:
         for (int i = 0; i < maxSaws; ++i)
         {
             const double cents = i < 6 ? detune[i] * 9.0 : detune[i] * 11.0 + 10.0 * std::sin(twoPi * (4.6 + 0.3 * i) * time) * 0.8;
-            sawInc[i] = noteHz(36 + root + semitones[i]) * std::pow(2.0, cents / 1200.0) / sr;
+            sawInc[i] = noteHz(36 + root + bent + semitones[i]) * std::pow(2.0, cents / 1200.0) / sr;
         }
         for (int c = 0; c < 2; ++c)
         {
@@ -721,7 +1196,7 @@ private:
         static constexpr double rub[6] = { 24, 25, 30, 37, 31, 42 };
         for (int i = 0; i < 6; ++i)
         {
-            rubInc[i] = noteHz(36 + root + rub[i]) * std::pow(2.0, detune[i] * 7.0 / 1200.0) / sr;
+            rubInc[i] = noteHz(36 + root + bent + rub[i]) * std::pow(2.0, detune[i] * 7.0 / 1200.0) / sr;
             const double breathe = std::sin(twoPi * (0.07 + 0.05 * i * (0.4 + m[4])) * time + partPhase[i]);
             rubAmp[i] = (0.55 + 0.45 * breathe) * std::pow(0.8, i) * (i > 2 ? std::pow(2.0, -2.0 * m[5]) : 1.0);
         }
@@ -814,7 +1289,7 @@ private:
         }
         // CLIMB walks the whole figure up the chord, as far as three octaves by the end.
         d += (int)std::floor(m[2] * 3.0 * chord.size * at + 1.0e-6);
-        const double hz = noteHz(48 + root + chord.notes[d % chord.size] + 12 * (d / chord.size));
+        const double hz = noteHz(48 + root + bent + chord.notes[d % chord.size] + 12 * (d / chord.size));
 
         auto& n = notes[(size_t)noteIndex];
         noteIndex = (noteIndex + 1) % maxNotes;
@@ -944,7 +1419,7 @@ private:
             case Shape::hit:
             {
                 // A sub under the hit, on the key note.
-                phase += noteHz(24 + root) * (1.0 + 4.0 * std::exp(-time / 0.026)) / sr;
+                phase += noteHz(24 + root + pitchWobble) * (1.0 + 4.0 * std::exp(-time / 0.026)) / sr;
                 if (phase >= 1.0) phase -= 1.0;
                 subSine = std::sin(twoPi * phase) * 0.7;
                 subEnv = std::min(1.0, time / 0.004) * subFade(time);
@@ -1014,7 +1489,7 @@ private:
         double bend = 0.0;
         if (shape == Shape::rise) bend = -24.0 * m[0] * std::pow(1.0 - at, 1.15);
         if (shape == Shape::hit)  bend = -24.0 * m[0] * std::pow(at, 0.7);
-        clipRate = p.clip->sampleRate / sr * std::pow(2.0, (clipTune + bend) / 12.0) * tapeSpeed;
+        clipRate = p.clip->sampleRate / sr * std::pow(2.0, (clipTune + bend + bent) / 12.0) * tapeSpeed;
 
         // Moves slowly through the whole clip while held.
         scan = 0.5 + 0.5 * wander[0].tick(rng, 0.22 * dt);
@@ -1139,7 +1614,7 @@ private:
     double subSine = 0.0, subEnv = 0.0, subAmt = 0.0, subSeconds = 1.0, subGate = 1.0, subGlide = 0.001, landed = 0.0;
     bool subOpen = true;
     double swell = 1.0;                       // the build of an arp or a rise; after the drive, which would flatten it
-    bool on = false, held = false, letGoAtLength = false, filterOn = false;
+    bool on = false, held = false, letGoAtLength = false, filterOn = false, filtering = false, driving = false;
     int pad = 0, untilControl = 0;
     Type type = Type::riser;
     Shape shape = Shape::rise;
@@ -1147,6 +1622,9 @@ private:
     double sr = 44100.0, noiseScale = 1.0, lenBeats = 4.0, pos = 0.0, time = 0.0, vel = 1.0;
     double m[numMacros] {}, root = 0.0, gain = 1.0, width = 1.0, driveAmt = 0.0, cutoff = 20000.0, send = 0.0;
     double fade = 1.0, fadeStep = 0.0, level = 0.0;
+    double shake = 0.0, bent = 0.0;           // the doom pad's unsteady pitch, and where it is now in semitones
+    Random shakeRng;
+    Wander shakeWander;
     Random rng;
     Saw saws[maxSaws];
     double sawInc[maxSaws] {}, sawL[maxSaws] {}, sawR[maxSaws] {}, detune[maxSaws] {};
@@ -1159,6 +1637,22 @@ private:
     Wander wander[8];
     double toneMs = 0.0676, phase = 0.0, gate = 1.0, tailAmp = 1.0, rumble = 1.0, tailSeconds = 1.0, burstAt[3] {}, debrisPan[3] {};
     double amp = 0.0, ampStep = 0.0, gust = 1.0, choirAir = 0.5, rubInc[6] {}, rubAmp[6] {}, rubPhase[6] {};
+
+    // WARP.
+    bool rises = false, shifting = false, tubeOn = false, ringing = false;
+    double ring = 0.0, ringTone = 0.0, reson = 0.0, resonTune = 0.0, shift = 0.0, crush = 0.0, wobbleAmt = 0.0;
+    double ringInc = 0.0, ringPhase = 0.0, shiftInc = 0.0, shiftPhase = 0.0, crushPhase = 1.0, crushed[2] {};
+    double wobbleRate = 1.0, wobbleGain = 1.0, pitchWobble = 0.0, ringFrom = 0.0;
+    int wobbleOn = -1, tubeSize = 0, tubeWrite = 0;
+    float* tube = nullptr;
+    double tubeDelay = 100.0, tubeNow = 100.0, tubeBack = 0.0, tubeIn = 1.0, tubeDamp = 1.0, tubeLow[2] {}, tubeLevel = 0.0, tubeFeed = 1.0;
+    Shifter shifters[2];
+
+    // Braams and machines.
+    Shaper throatShaper[2];
+    double blast = 0.0, blastFade = 1.0, blastBeats = 0.0, droop = 0.0, growl = 1.0, growlPhase = 0.0, subInc = 0.0, subHeld = 0.0;
+    double turning = 1.0, toothRate = 2.0, toothAt = 0.0, click = 0.0, clickFall = 0.99, pistonInc = 0.0, pistonAt = 0.0, slip = 0.5, slipNow = 0.3;
+    long lastTooth = -99999999;
 
     // Swallowed sounds.
     static constexpr int maxGrains = 24;
@@ -1287,6 +1781,8 @@ public:
     {
         sr = sampleRate;
         for (auto& v : voices) v = Voice();
+        tubeSize = Voice::tubeSizeFor(sr);
+        tubes.assign((size_t)tubeSize * 2 * voices.size(), 0.0f);
         subOwner = 999;
         sendL.assign((size_t)std::max(1, maxBlock), 0.0f);
         sendR.assign((size_t)std::max(1, maxBlock), 0.0f);
@@ -1376,6 +1872,7 @@ public:
     void render(float* L, float* R, int n, const Settings& s, const Transport& t)
     {
         const double inc = t.bpm / (60.0 * sr);
+        const Settings& heard = withDoom(s);
         int done = 0;
         while (done < n)
         {
@@ -1412,7 +1909,7 @@ public:
                     }
                 }
             }
-            renderChunk(L + done, R + done, chunk, s, t);
+            renderChunk(L + done, R + done, chunk, heard, t);
             if (buildPos >= 0.0)
             {
                 stutterAndCut(L + done, R + done, chunk, inc);
@@ -1437,6 +1934,13 @@ public:
     }
 
 private:
+    const Settings& withDoom(const Settings& s)
+    {
+        if (s.chaos <= 0.0f && s.doom <= 0.0f) return s;
+        shaped = doomed(s);
+        return shaped;
+    }
+
     void play(int pad, double velocity, const Settings& s, const Transport& t, bool timed, double beatsShorter)
     {
         if (pad < 0 || pad >= numPads) return;
@@ -1448,7 +1952,8 @@ private:
             if (v.active() && v.padIndex() == pad) v.fadeOut(0.02);
             if (best == nullptr || (best->active() && (!v.active() || v.loudness() < best->loudness()))) best = &v;
         }
-        best->start(pad, s.pads[(size_t)pad], s.key, velocity, sr, t, timed, beatsShorter);
+        best->start(pad, withDoom(s).pads[(size_t)pad], s.key, velocity, sr, t, timed, beatsShorter);
+        best->lend(tubes.data() + (best - voices.data()) * 2 * tubeSize, tubeSize);
     }
 
     // STUTTER repeats ever shorter slices of the build (1/16 notes, then 1/32, 1/64 and 1/128),
@@ -1659,7 +2164,10 @@ private:
     }
 
     double sr = 44100.0;
+    Settings shaped;
     std::array<Voice, 16> voices;
+    std::vector<float> tubes;                 // one for each voice (see Voice::lend)
+    int tubeSize = 0;
     size_t subOwner = 999;
     Reverb reverb;
     std::vector<float> sendL, sendR;
