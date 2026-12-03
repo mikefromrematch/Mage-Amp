@@ -18,21 +18,21 @@ inline const std::vector<Mood>& moods()
 {
     static const std::vector<Mood> list {
         // Cathedral
-        { 0.08f, 16000.0f, 0.60f, 0.72f, 0.48f, { { { "Choir Ascending", "Ascension", "Event Horizon", "Crystal Spiral" },
-            { "Gates of Iron", "Colossus", "War Cry", "Anvil Rite" }, { "Abyss", "Deepest Hell", "Pure Sub", "Ruined Cathedral" },
-            { "Choir of Ash", "Monastery", "Procession", "Last Light" } } } },
+        { 0.08f, 16000.0f, 0.60f, 0.72f, 0.48f, { { { "Siren Call", "Ascension", "Event Horizon", "Crystal Spiral" },
+            { "Gates of Iron", "Colossus", "Collapse", "Anvil Rite" }, { "Abyss", "Deepest Hell", "Pure Sub", "Ruined Cathedral" },
+            { "Choir of Ash", "Monastery", "Veil", "Last Light" } } } },
         // Machine
         { 0.50f, 14000.0f, 0.18f, 0.28f, 0.55f, { { { "Serrated", "Chainsaw Psalm", "Acid Ritual", "Strobe Gale" },
             { "Bonebreak", "Scrapyard", "Short Fuse", "Anvil Rite" }, { "Breakdown Bomb", "808 Grave", "Trapdoor", "Deepest Hell" },
-            { "Machine Hum", "Swarm", "Dread", "Sleeping Beast" } } } },
+            { "Machine Hum", "Swarm", "Dread", "Crypt Drone" } } } },
         // Haunted
-        { 0.05f, 7000.0f, 0.65f, 0.78f, 0.30f, { { { "Closing In", "Breath In", "Backmask", "Ghost Intake" },
-            { "Distant Thunder", "Tomb Door", "Giant's Word", "Gates of Iron" }, { "Tectonic", "Abyss", "Ruined Cathedral", "Pure Sub" },
-            { "Voices in the Wall", "Barrow Wind", "Beneath the Ice", "Crypt Drone" } } } },
-        // Beast
-        { 0.40f, 12000.0f, 0.35f, 0.45f, 0.45f, { { { "Legion Rising", "Chainsaw Psalm", "Siren Call", "Serrated" },
-            { "Beast", "War Cry", "World Ender", "Bonebreak" }, { "Leviathan Dive", "Deepest Hell", "Breakdown Bomb", "Tectonic" },
-            { "Sleeping Beast", "Black Mass", "Dread", "Machine Hum" } } } },
+        { 0.05f, 7000.0f, 0.65f, 0.78f, 0.30f, { { { "White Gale", "Breath In", "Backmask", "Ghost Intake" },
+            { "Distant Thunder", "Tomb Door", "Colossus", "Gates of Iron" }, { "Tectonic", "Abyss", "Ruined Cathedral", "Pure Sub" },
+            { "Choir of Ash", "Barrow Wind", "Beneath the Ice", "Crypt Drone" } } } },
+        // Feral
+        { 0.40f, 12000.0f, 0.35f, 0.45f, 0.45f, { { { "Acid Ritual", "Chainsaw Psalm", "Siren Call", "Serrated" },
+            { "Colossus", "Tomb Door", "World Ender", "Bonebreak" }, { "Leviathan Dive", "Deepest Hell", "Breakdown Bomb", "Tectonic" },
+            { "Crypt Drone", "Swarm", "Dread", "Machine Hum" } } } },
         // Neon
         { 0.12f, 20000.0f, 0.35f, 0.48f, 0.68f, { { { "Neon Ascent", "Stargate", "Victory Lap", "Siren Call" },
             { "Short Fuse", "World Ender", "Gates of Iron", "Colossus" }, { "808 Grave", "Laser Fall", "Pure Sub", "Breakdown Bomb" },
@@ -40,7 +40,7 @@ inline const std::vector<Mood>& moods()
         // Collapse
         { 0.28f, 18000.0f, 0.45f, 0.62f, 0.50f, { { { "Event Horizon", "Ascension", "White Gale", "Panic Circuit" },
             { "World Ender", "Collapse", "Colossus", "Scrapyard" }, { "Deepest Hell", "Leviathan Dive", "Trapdoor", "Breakdown Bomb" },
-            { "Dread", "Beneath the Ice", "Black Mass", "Swarm" } } } },
+            { "Dread", "Beneath the Ice", "Crypt Drone", "Swarm" } } } },
     };
     return list;
 }

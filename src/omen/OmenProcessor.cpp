@@ -35,7 +35,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     {
         const auto& first = sounds()[(size_t)soundIndex(kits()[0].pads[(size_t)p])].settings;
         const String n = "Pad " + String(p + 1) + " ";
-        choice(padID(p, "Type"), n + "Type", { "Riser", "Drop", "Impact", "Atmos", "Arp", "Voice", "Swallow" }, (int)first.type);
+        choice(padID(p, "Type"), n + "Type", { "Riser", "Drop", "Impact", "Atmos", "Arp", "Swallow" }, (int)first.type);
         choice(padID(p, "Length"), n + "Length", { "1 Beat", "2 Beats", "1 Bar", "2 Bars", "4 Bars", "8 Bars" }, first.length);
         layout.add(std::make_unique<AudioParameterInt>(ParameterID { padID(p, "Tune"), 1 }, n + "Tune", -24, 24, first.tune,
             AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) { return (v > 0 ? "+" : "") + String(v); })));
@@ -86,6 +86,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     choice("silence", "Silence", { "Off", "1/4 Beat", "1/2 Beat", "1 Beat", "2 Beats" }, 0);
     choice("stutter", "Stutter", { "Off", "1 Beat", "1 Bar", "2 Bars" }, 0);
     choice("tapeLength", "Tape Death", { "1 Beat", "2 Beats", "1 Bar", "2 Bars" }, 2);
+    choice("tapeBuild", "Tape Death in Build", { "Off", "Into Hit", "On Hit" }, 0);
     return layout;
 }
 
@@ -127,6 +128,7 @@ std::vector<PresetManager::Factory> factoryKits()
             f.values.push_back({ hitID(h), (float)(kit.hitPads[(size_t)h] + 1) });
         f.values.push_back({ "silence", (float)kit.silence });
         f.values.push_back({ "stutter", (float)kit.stutter });
+        f.values.push_back({ "tapeBuild", (float)kit.tapeBuild });
         out.push_back(std::move(f));
     }
     return out;
@@ -146,7 +148,6 @@ OmenAudioProcessor::OmenAudioProcessor()
     presets.excludeFromPresets("key");
     presets.excludeFromPresets("tempo");
     presets.excludeFromPresets("conjure");
-    presets.excludeFromPresets("tapeLength");
     // Kits bring along the names of the user's own sounds in them, and the audio they swallowed.
     presets.setExtraState({ {}, "SoundNames",
         [this]() -> std::unique_ptr<juce::XmlElement>
@@ -209,7 +210,7 @@ OmenAudioProcessor::OmenAudioProcessor()
     keyParam = raw("key");          tempoParam = raw("tempo");
     sizeParam = raw("spaceSize");   toneParam = raw("spaceTone");
     outputParam = raw("output");    buildParam = raw("buildPad");
-    strengthParam = raw("conjure"); tapeParam = raw("tapeLength");
+    strengthParam = raw("conjure"); tapeParam = raw("tapeLength"); tapeBuildParam = raw("tapeBuild");
     silenceParam = raw("silence");  stutterParam = raw("stutter");
     for (int h = 0; h < numHits; ++h)
         hitParams[(size_t)h] = raw(hitID(h));
@@ -270,6 +271,7 @@ Settings OmenAudioProcessor::readSettings() const
     s.silence = i(silenceParam);
     s.stutter = i(stutterParam);
     s.tapeLength = i(tapeParam);
+    s.tapeBuild = (TapeBuild)i(tapeBuildParam);
     return s;
 }
 

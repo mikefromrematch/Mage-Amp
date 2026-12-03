@@ -15,7 +15,6 @@ juce::Colour typeColour(Type t)
         case Type::drop:   return th.violet;
         case Type::impact: return th.pink;
         case Type::arp:    return juce::Colour(0xff6dffc0);
-        case Type::voice:  return juce::Colour(0xffffb454);
         case Type::swallow: return juce::Colour(0xffff5a5a);
         case Type::atmosphere: break;
     }
@@ -61,18 +60,6 @@ void drawTypeGlyph(juce::Graphics& g, Type t, juce::Rectangle<float> r, juce::Co
                 p.startNewSubPath(at(x, y));
                 p.lineTo(at(x + 0.13f, y));
             }
-            break;
-        case Type::voice:
-            // An open mouth.
-            p.startNewSubPath(at(0.06f, 0.46f));
-            p.cubicTo(at(0.28f, 0.10f), at(0.40f, 0.10f), at(0.50f, 0.20f));
-            p.cubicTo(at(0.60f, 0.10f), at(0.72f, 0.10f), at(0.94f, 0.46f));
-            p.cubicTo(at(0.76f, 1.02f), at(0.24f, 1.02f), at(0.06f, 0.46f));
-            p.closeSubPath();
-            p.startNewSubPath(at(0.24f, 0.46f));
-            p.cubicTo(at(0.38f, 0.30f), at(0.62f, 0.30f), at(0.76f, 0.46f));
-            p.cubicTo(at(0.64f, 0.80f), at(0.36f, 0.80f), at(0.24f, 0.46f));
-            p.closeSubPath();
             break;
         case Type::swallow:
             // Two rows of teeth, about to close.
@@ -944,9 +931,9 @@ void PadControls::resized()
     for (int i = 0; i < (int)arpBoxes.size(); ++i)
         arpBoxes[(size_t)i].setBounds(20 + i * (boxW + 10), 112, boxW, 30);
 
-    // Voices and swallowed sounds: the shape, then the audio.
+    // Swallowed sounds: the shape, then the audio.
     const int rowW = getWidth() - 40 - 92;
-    shape.setBounds(20, 112, shownType == Type::swallow ? 300 : rowW, 30);
+    shape.setBounds(20, 112, 300, 30);
     swallow.setBounds(332, 110, rowW - 312, 34);
 
     for (int i = 0; i < numLocks; ++i)
@@ -1077,7 +1064,9 @@ Panel::Panel(OmenAudioProcessor& p, bool isStandalone)
                                                         : "A pad that lands on the peak (PROPHECY puts the tail here)");
     attachBox(stutter, "stutter", "Chops the end of the build into repeats that get faster and faster. Choose how long before the end it starts.");
     attachBox(silence, "silence", "Dead silence just before the hits, reverb and all. The build peaks where the silence starts.");
-    attachBox(tapeLength, "tapeLength", "How long TAPE DEATH takes to stop (8 seconds at most)");
+    attachBox(tapeLength, "tapeLength", "How long tape death takes to stop, from this button or in Build & Hit (8 seconds at most)");
+    attachBox(tapeBuild, "tapeBuild", "Tape death in Build & Hit. Into Hit: the build slows to a stop just as the hits land. "
+                                      "On Hit: the hits land, then everything slows to a stop. The box under TAPE DEATH sets how long it takes.");
     for (int role = 0; role < numRoles; ++role)
     {
         static const char* parts[numRoles] = { "build", "impact", "drop", "tail" };
@@ -1247,8 +1236,9 @@ void Panel::resized()
         const auto b = (role == roleBuild ? buildPad : hits[(size_t)(role - 1)]).getBounds();
         keep[(size_t)role]->setBounds(b.getX() + 1, b.getY() + 5, 20, 22);
     }
-    stutter.setBounds(bx, ba.getY() + 94, 175, 32);
-    silence.setBounds(bx + 187, ba.getY() + 94, 175, 32);
+    stutter.setBounds(bx, ba.getY() + 94, 114, 32);
+    tapeBuild.setBounds(bx + 124, ba.getY() + 94, 114, 32);
+    silence.setBounds(bx + 248, ba.getY() + 94, 114, 32);
     exportBuild.setBounds(bx, ba.getBottom() - 16 - 30, 362, 30);
     const int sx = ba.getRight() - 16 - 116;
     tape.setBounds(sx, ba.getY() + 16, 116, 58);
@@ -1319,7 +1309,8 @@ void Panel::paint(juce::Graphics& g)
     label("BUILD PAD", buildPad.getX() - 10, 100, 16);
     label("THEN LAND ON PADS", hits[0].getX(), hits[2].getRight() - hits[0].getX(), 16);
     label("STUTTER", stutter.getX(), stutter.getWidth(), 76);
-    label("SILENCE BEFORE THE HIT", silence.getX(), silence.getWidth(), 76);
+    label("TAPE DEATH", tapeBuild.getX(), tapeBuild.getWidth(), 76);
+    label("SILENCE", silence.getX(), silence.getWidth(), 76);
     g.setColour(pink);
     const float ax = (float)buildPad.getRight() + 7.0f, ay = (float)buildPad.getBounds().getCentreY();
     g.drawArrow({ ax, ay, ax + 13.0f, ay }, 1.6f, 7.0f, 6.0f);

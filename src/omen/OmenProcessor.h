@@ -21,7 +21,7 @@ constexpr int firstNote = 36, buildNote = firstNote + numPads, tapeNote = buildN
 inline juce::String noteName(int note) { return juce::MidiMessage::getMidiNoteName(note, true, true, 3); }
 } // namespace mage::omen
 
-// MAGE Omen: cinematic FX instrument (risers, drops, impacts, atmospheres, arps, voices and
+// MAGE Omen: cinematic FX instrument (risers, drops, impacts, atmospheres, arps and
 // the user's own audio).
 class OmenAudioProcessor final : public juce::AudioProcessor, private juce::ValueTree::Listener
 {
@@ -133,7 +133,7 @@ private:
         std::array<std::atomic<float>*, mage::omen::numMacros> macro;
     };
     std::array<PadParams, mage::omen::numPads> padParams;
-    std::atomic<float> *keyParam, *tempoParam, *sizeParam, *toneParam, *outputParam, *buildParam, *strengthParam, *silenceParam, *stutterParam, *tapeParam;
+    std::atomic<float> *keyParam, *tempoParam, *sizeParam, *toneParam, *outputParam, *buildParam, *strengthParam, *silenceParam, *stutterParam, *tapeParam, *tapeBuildParam;
     std::array<std::atomic<float>*, mage::omen::numHits> hitParams;
 
     mage::omen::Engine engine;

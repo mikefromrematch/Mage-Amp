@@ -7,7 +7,7 @@
 namespace omenui
 {
 juce::Colour typeColour(mage::omen::Type);
-// The little picture of each type: a rising wedge, a fall, a burst, waves, climbing steps, an open mouth, teeth.
+// The little picture of each type: a rising wedge, a fall, a burst, waves, climbing steps, teeth.
 void drawTypeGlyph(juce::Graphics&, mage::omen::Type, juce::Rectangle<float>, juce::Colour);
 
 // A pad: click to play it and show its controls.
@@ -192,7 +192,7 @@ public:
     void resized() override;
     void refresh();
     std::vector<std::pair<juce::Component*, juce::String>> learnables();
-    // Where the waveform goes (arps, voices and swallowed sounds need a row of their own above it).
+    // Where the waveform goes (arps and swallowed sounds need a row of their own above it).
     juce::Rectangle<int> waveArea() const;
     std::function<void()> onLayoutChanged, onSaveSound, onDeleteSound;
     std::function<void(const juce::File&)> onSwallow;
@@ -291,7 +291,7 @@ private:
     ProphecyButton prophecy;
     TapeButton tape;
     juce::TextButton stop { "STOP" };
-    juce::ComboBox buildPad, stutter, silence, tapeLength;
+    juce::ComboBox buildPad, stutter, tapeBuild, silence, tapeLength;
     std::array<std::unique_ptr<LockButton>, mage::omen::numRoles> keep;
     std::array<juce::ComboBox, mage::omen::numHits> hits;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> comboAttachments;

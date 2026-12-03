@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <vector>
 
-// MAGE Omen's sound engine: risers, drops, impacts, atmospheres, arps and voices, all
+// MAGE Omen's sound engine: risers, drops, impacts, atmospheres and arps, all
 // synthesised, and Swallow, which makes the same kinds of thing out of the user's own audio.
 //
 // Engine is a plain object with no plugin or UI in it. The plugin runs one on the audio
@@ -15,10 +15,10 @@
 namespace mage::omen
 {
 constexpr int numPads = 8, numMacros = 6, numHits = 3;
-enum class Type { riser, drop, impact, atmosphere, arp, voice, swallow };   // saved by number: only add at the end
-constexpr int numTypes = 7;
+enum class Type { riser, drop, impact, atmosphere, arp, swallow };   // saved by number: only add at the end
+constexpr int numTypes = 6;
 
-// What a voice or a swallowed sound does with its LENGTH (saved by number).
+// What a swallowed sound does with its LENGTH (saved by number).
 enum class Shape { rise, hit, hold, die };
 constexpr int numShapes = 4;
 
@@ -57,16 +57,20 @@ struct PadSettings
     float sub = 0.0f;            // drops and impacts: clean sub layer, 0 = off
     float subSeconds = 1.5f;     // how long it lasts after the hit or landing
     int arpSynth = 0, arpPattern = 0, arpChord = 0, arpRate = 2;
-    Shape shape = Shape::rise;   // voices and swallowed sounds
+    Shape shape = Shape::rise;   // swallowed sounds: what it does with its length
     const Clip* clip = nullptr;  // swallowed sounds: what to play
 };
 
-inline bool hasShape(Type t) { return t == Type::voice || t == Type::swallow; }
+inline bool hasShape(Type t) { return t == Type::swallow; }
 // What a pad does, whatever it's made of.
 inline bool risesToPeak(const PadSettings& p) { return p.type == Type::riser || p.type == Type::arp || (hasShape(p.type) && p.shape == Shape::rise); }
 inline bool holdsOn(const PadSettings& p)     { return p.type == Type::atmosphere || (hasShape(p.type) && p.shape == Shape::hold); }
 inline bool isHit(const PadSettings& p)       { return p.type == Type::impact || (hasShape(p.type) && p.shape == Shape::hit); }
 inline bool hasSub(const PadSettings& p)      { return p.type == Type::drop || isHit(p); }
+
+// Tape death as part of Build and hit (saved by number): the build slows to a stop as the hits
+// land, or the hits land and then everything slows to a stop.
+enum class TapeBuild { off, intoHit, onHit };
 
 struct Settings
 {
@@ -79,6 +83,7 @@ struct Settings
     int silence = 0;                          // index into silenceInBeats: a gap before the hits
     int stutter = 0;                          // how long before the gap the build starts to stutter (see stutterInBeats)
     int tapeLength = 2;                       // how long TAPE DEATH takes (index into lengthInBeats)
+    TapeBuild tapeBuild = TapeBuild::off;     // whether Build and hit has one of its own
 };
 
 struct Transport
@@ -329,7 +334,6 @@ public:
                 case Type::impact:     impact(l, r); break;
                 case Type::atmosphere: atmosphere(l, r); break;
                 case Type::arp:        arp(l, r, t); break;
-                case Type::voice:      voice(l, r); break;
                 case Type::swallow:    swallow(l, r); break;
             }
             pos += inc;
@@ -381,7 +385,6 @@ private:
             case Type::drop:   return 0.50;
             case Type::impact: return 0.60;
             case Type::arp:    return 0.50;
-            case Type::voice:  return 0.50;
             case Type::swallow: return 0.50;
             case Type::atmosphere: break;
         }
@@ -464,7 +467,6 @@ private:
             case Type::impact:     controlImpact(); break;
             case Type::atmosphere: controlAtmosphere(p, t, dt); break;
             case Type::arp:        controlArp(p); break;
-            case Type::voice:      controlVoice(t, dt); break;
             case Type::swallow:    controlSwallow(p, t, dt); break;
         }
     }
@@ -924,7 +926,7 @@ private:
         swell = mix(1.0, (std::exp(k * progress()) - 1.0) / (std::exp(k) - 1.0) * 0.94 + 0.06, m[0]);
     }
 
-    // ---- What voices and swallowed sounds share ----
+    // ---- Swallow: BEND, SMEAR, REVERSE, GIANT, BRIGHT, SURGE ----
     // The volume and the end of each shape. `surge` is how late a rise gets loud, or how soon a hit falls away.
     double shapeEnvelope(double surge)
     {
@@ -977,157 +979,6 @@ private:
         r *= g;
     }
 
-    // ---- Voice: CHOIR, GROWL, WHISPER, VOWEL, SIZE, CHANT ----
-    static void vowel(double v, double (&hz)[4])
-    {
-        // "oo", "oh", "ah", "eh", "ee"
-        static constexpr double f[5][4] = { { 325, 700, 2530, 3500 }, { 450, 800, 2730, 3500 }, { 720, 1120, 2650, 3500 },
-                                            { 550, 1750, 2550, 3500 }, { 300, 2150, 2900, 3600 } };
-        const double at = clamp01(v) * 4.0;
-        const int i = std::min(3, (int)at);
-        for (int k = 0; k < 4; ++k) hz[k] = f[i][k] * std::pow(f[i + 1][k] / f[i][k], at - i);
-    }
-
-    void controlVoice(const Transport& t, double dt)
-    {
-        const double p = progress();
-        tapeSpeed = shape == Shape::die ? std::pow(std::max(0.0, 1.0 - p), 0.8) : 1.0;
-        controlHold(t);
-
-        double bend = 0.0;
-        if (shape == Shape::rise) bend = -12.0 * std::pow(1.0 - p, 1.15);                 // an octave up into the key
-        if (shape == Shape::hit)  bend = 2.5 * std::exp(-time / 0.05) - 5.0 * p * p;      // a shout: scoops down, then sags
-        const double tape = std::max(tapeSpeed, 0.002);
-        static constexpr int sings[maxSaws] = { 48, 48, 48, 48, 36, 36, 36, 60, 60, 55 };
-        for (int i = 0; i < maxSaws; ++i)
-        {
-            const double cents = detune[i] * 14.0 + 16.0 * std::sin(twoPi * (4.7 + 0.23 * i) * time + partPhase[i]) * std::min(1.0, time * 2.0);
-            sawInc[i] = noteHz(sings[i] + root + bend + cents * 0.01) * tape / sr;
-            singerGain[i] = i < 4 ? 1.0 : i < 7 ? 0.25 + 1.1 * m[4] : i < 9 ? 0.9 * (1.0 - m[4]) : 0.45;
-        }
-        const double shake = wander[0].tick(rng, 22.0 * dt) * 0.35 + wander[1].tick(rng, 5.0 * dt) * 0.5;
-        growlInc = noteHz(36 + root + bend + shake) * tape / sr;
-
-        // VOWEL is where the mouth ends up; each shape gets there in its own way.
-        double v = m[3];
-        const double drift = wander[2].tick(rng, 0.35 * dt);
-        if (shape == Shape::rise) v *= std::pow(p, 0.8);
-        if (shape == Shape::hit)  v = mix(v, v * 0.4, std::sqrt(p));
-        if (shape == Shape::hold) v += 0.16 * drift;
-        v = mix(v, clamp01(v + syllableVowel), m[5]);
-        const double scale = std::pow(2.0, 0.40 - 0.95 * m[4]) * std::pow(tape, 0.7);     // a bigger throat is a lower one
-        double hz[4];
-        for (int c = 0; c < 2; ++c)
-        {
-            vowel(v + (c == 0 ? -0.02 : 0.02), hz);
-            filt[c * 4].set(hz[0] * scale, 6.0, sr);
-            filt[c * 4 + 1].set(hz[1] * scale, 8.0, sr);
-            filt[c * 4 + 2].set(hz[2] * scale, 9.0, sr);
-            filt[c * 4 + 3].set(hz[3] * scale, 9.0, sr);
-        }
-        if (time <= 0.0)
-        {
-            rough.set(70.0, sr);
-            for (int c = 0; c < 2; ++c) air[c].set(400.0, sr);
-            for (int c = 0; c < 2; ++c) newWhisper(c);
-        }
-    }
-
-    void newWhisper(int c)
-    {
-        // Each whispered syllable gets its own mouth shape, length and loudness.
-        double hz[4];
-        vowel(rng.uni(), hz);
-        const double scale = std::pow(2.0, 0.75 - 0.80 * m[4]);
-        filt[8 + c * 3].set(hz[0] * 1.2 * scale, 2.5, sr);
-        filt[9 + c * 3].set(hz[1] * 1.3 * scale, 4.0, sr);
-        filt[10 + c * 3].set(rng.range(3200.0, 6500.0) * std::sqrt(scale), 2.0, sr);
-        whisperEnv[c] = rng.range(0.35, 1.0);
-        whisperFall[c] = std::exp(-1.0 / (rng.range(0.035, 0.11) * sr));
-        whisperNext[c] = rng.range(0.07, 0.24) * sr;
-    }
-
-    void voice(double& l, double& r)
-    {
-        const double env = shapeEnvelope(0.45);
-        if (!on) return;
-
-        // CHANT sings in half beats (quarters in the second half of a rise).
-        const double rateNow = shape == Shape::rise && progress() >= 0.5 ? 4.0 : 2.0;
-        const double beat = pos * rateNow, into = beat - std::floor(beat);
-        if (const int index = (int)std::floor(beat) + (rateNow > 3.0 ? 100000 : 0); index != syllableIndex)
-        {
-            syllableIndex = index;
-            syllableVowel = rng.range(-0.45, 0.35);
-        }
-        const double gateNow = clamp01(std::min(into / 0.10, (0.86 - into) / 0.16));
-        syllable += std::min(1.0, 1.0 / (0.004 * sr)) * (gateNow - syllable);
-        const double sung = mix(1.0, syllable, m[5]);
-
-        double cl = 0.0, cr = 0.0;
-        if (m[0] > 0.001)
-        {
-            for (int i = 0; i < maxSaws; ++i)
-            {
-                const double s = saws[i].tick(sawInc[i]) * singerGain[i];
-                cl += s * sawL[i];
-                cr += s * sawR[i];
-            }
-            cl = (cl * 0.42 + air[0].hp(noise()) * 0.10) * m[0];
-            cr = (cr * 0.42 + air[1].hp(noise()) * 0.10) * m[0];
-        }
-        if (m[1] > 0.001)
-        {
-            // A throat: the true cords, the false ones flapping at a half and a third of the
-            // pitch, and breath that comes through in bursts.
-            growlPhase += growlInc;
-            subPhase += growlInc * 0.5;
-            thirdPhase += growlInc / 3.0;
-            for (double* q : { &growlPhase, &subPhase, &thirdPhase }) if (*q >= 1.0) *q -= 1.0;
-            const double open = growlPhase < 0.6 ? std::sin(pi * growlPhase / 0.6) : 0.0;
-            const double flap = 0.45 + 0.35 * std::cos(twoPi * subPhase) + 0.30 * std::cos(twoPi * thirdPhase);
-            const double breath = rough.lp(noise()) * 9.0;
-            const double g = (open * open * 2.2 - 0.66) * flap * (1.0 + 0.6 * breath) + noise() * open * 0.45;
-            const double x = std::tanh(2.4 * g) * m[1] * 1.5;
-            cl += x;
-            cr += x;
-        }
-        double vl = 0.0, vr = 0.0;
-        static constexpr double gains[4] = { 1.0, 0.75, 0.42, 0.30 };
-        for (int k = 0; k < 4; ++k)
-        {
-            filt[k].tick(cl);
-            filt[4 + k].tick(cr);
-            vl += filt[k].bp * gains[k];
-            vr += filt[4 + k].bp * gains[k];
-        }
-        l = vl * sung;
-        r = vr * sung;
-
-        if (m[2] > 0.001)
-        {
-            double w[2];
-            for (int c = 0; c < 2; ++c)
-            {
-                if (--whisperNext[c] <= 0.0) newWhisper(c);
-                whisperEnv[c] *= whisperFall[c];
-                const double n = noise();
-                w[c] = 0.0;
-                for (int k = 0; k < 3; ++k)
-                {
-                    filt[8 + c * 3 + k].tick(n);
-                    w[c] += filt[8 + c * 3 + k].bp * (k == 2 ? 0.7 : 1.0);
-                }
-                w[c] *= (0.10 + whisperEnv[c]) * m[2] * 1.5 * std::sqrt(tapeSpeed);
-            }
-            l += w[0] + 0.25 * w[1];
-            r += w[1] + 0.25 * w[0];
-        }
-        l *= env;
-        r *= env;
-    }
-
-    // ---- Swallow: BEND, SMEAR, REVERSE, GIANT, BRIGHT, SURGE ----
     static double readClip(const std::vector<float>& x, double at)
     {
         const int n = (int)x.size();
@@ -1301,7 +1152,7 @@ private:
     double sawInc[maxSaws] {}, sawL[maxSaws] {}, sawR[maxSaws] {}, detune[maxSaws] {};
     Partial partials[maxPartials];
     double ratio[maxPartials] {}, partL[maxPartials] {}, partR[maxPartials] {}, partPhase[maxPartials] {}, partDecay[maxPartials] {};
-    Svf filt[16], tone[2];
+    Svf filt[12], tone[2];
     OnePole sideHp[1];
     Shaper shaper[2];
     Pink pink[2];
@@ -1309,16 +1160,11 @@ private:
     double toneMs = 0.0676, phase = 0.0, gate = 1.0, tailAmp = 1.0, rumble = 1.0, tailSeconds = 1.0, burstAt[3] {}, debrisPan[3] {};
     double amp = 0.0, ampStep = 0.0, gust = 1.0, choirAir = 0.5, rubInc[6] {}, rubAmp[6] {}, rubPhase[6] {};
 
-    // Voices.
-    double tapeSpeed = 1.0, growlPhase = 0.0, growlInc = 0.0, subPhase = 0.0, thirdPhase = 0.0, singerGain[maxSaws] {};
-    double syllable = 1.0, syllableVowel = 0.0, whisperEnv[2] {}, whisperFall[2] {}, whisperNext[2] {};
-    int syllableIndex = -1;
-    OnePole rough, air[2];
     // Swallowed sounds.
     static constexpr int maxGrains = 24;
     struct Grain { bool on = false; double pos = 0.0, inc = 1.0, t = 0.0, dt = 0.001, gl = 0.7, gr = 0.7; };
     std::array<Grain, maxGrains> grains;
-    double clipTune = 0.0, clipRate = 1.0, readAt = 0.0, readLow = 0.0, untilGrain = 0.0, scan = 0.0, flutter = 0.0;
+    double tapeSpeed = 1.0, clipTune = 0.0, clipRate = 1.0, readAt = 0.0, readLow = 0.0, untilGrain = 0.0, scan = 0.0, flutter = 0.0;
 };
 
 // ---------------------------------------------------------------------------
@@ -1451,6 +1297,7 @@ public:
         for (auto& b : slice) b.assign((size_t)(2.0 * sr) + 4, 0.0f);
         for (auto& b : tape) b.assign((size_t)((maxTapeSeconds * 0.5 + 0.2) * sr) + 8, 0.0f);
         tapeState = Tape::off;
+        tapeInBuild = false;
         muted = cleared = false;
         muteGain = 1.0;
     }
@@ -1470,6 +1317,8 @@ public:
     // Plays the build pad now; the hit pads land on the exact sample its length is up.
     void startBuild(double velocity, const Settings& s, const Transport& t)
     {
+        if (tapeState == Tape::dying) endTape();         // (which would call the new build off too)
+        tapeInBuild = false;
         buildPos = 0.0;
         buildLength = lengthInBeats(s.pads[(size_t)s.buildPad].length, t.beatsPerBar);
         buildVelocity = velocity;
@@ -1478,8 +1327,17 @@ public:
         // The build peaks where the silence starts.
         const double gap = std::min(silenceInBeats[(size_t)std::min(std::max(s.silence, 0), numSilences - 1)], buildLength * 0.5);
         cutAt = buildLength - gap;
-        stutterFrom = cutAt - std::min(stutterInBeats(s.stutter, t.beatsPerBar), cutAt);
-        play(s.buildPad, velocity, s, t, true, gap);
+        dyingAt = peakAt = cutAt;
+        if (s.tapeBuild == TapeBuild::intoHit)
+        {
+            // Only 1/1.8 of what plays during a tape death is heard before it stops, so the build
+            // peaks early enough to get there (on a 1/32 note, to keep its rhythm on the grid).
+            const double dying = std::min(cutAt * 0.5, tapeSeconds(s, t) * t.bpm / 60.0);
+            dyingAt = cutAt - dying;
+            peakAt = std::min(cutAt, dyingAt + std::ceil(dying / 1.8 * 8.0) / 8.0);
+        }
+        stutterFrom = dyingAt - std::min(stutterInBeats(s.stutter, t.beatsPerBar), dyingAt);
+        play(s.buildPad, velocity, s, t, true, buildLength - peakAt);
     }
     bool isBuilding() const { return buildPos >= 0.0; }
     double buildProgress() const { return buildPos < 0.0 ? -1.0 : clamp01(buildPos / buildLength); }
@@ -1487,6 +1345,12 @@ public:
     // Everything that's sounding slows to a stop, like a tape losing power.
     void startTapeDeath(const Settings& s, const Transport& t)
     {
+        if (tapeState == Tape::dying && tapeInBuild)     // it's slowing already: just no hits at the end
+        {
+            tapeInBuild = false;
+            buildPos = -1.0;
+            return;
+        }
         if (isSilent() || tapeState != Tape::off) return;
         const bool nothingToHear = buildPos >= 0.0 && muted;
         buildPos = -1.0;
@@ -1496,12 +1360,7 @@ public:
             tapeState = Tape::off;
             return;
         }
-        tapeState = Tape::dying;
-        tapeLength = std::min(maxTapeSeconds, lengthInBeats(std::min(std::max(s.tapeLength, 0), 3), t.beatsPerBar) * 60.0 / t.bpm) * sr;
-        tapeTime = tapeDelay = tapeLow[0] = tapeLow[1] = 0.0;
-        tapeGain = 1.0;
-        tapeWrite = 4;
-        for (auto& b : tape) std::fill(b.begin(), b.begin() + 4, 0.0f);
+        startTape(tapeSeconds(s, t) * sr);
     }
     bool isDying() const { return tapeState == Tape::dying; }
 
@@ -1526,13 +1385,32 @@ public:
                 const int until = (int)std::min(1.0e9, std::ceil((buildLength - buildPos) / inc - 1.0e-6));
                 if (until <= 0)
                 {
+                    if (tapeInBuild) endBuildTape();
                     buildPos = -1.0;
                     muted = false;
                     muteGain = 1.0;
                     for (int h : s.hitPads) trigger(h, buildVelocity, s, t, true);
+                    if (s.tapeBuild == TapeBuild::onHit)
+                    {
+                        tapeState = Tape::off;
+                        startTapeDeath(s, t);
+                    }
                 }
                 else
+                {
                     chunk = std::min(chunk, until);
+                    if (dyingAt < cutAt && tapeState != Tape::dying && !tapeInBuild)
+                    {
+                        const auto samples = [&](double beats) { return (int)std::min(1.0e9, std::ceil((beats - buildPos) / inc - 1.0e-6)); };
+                        if (const int before = samples(dyingAt); before > 0)
+                            chunk = std::min(chunk, before);
+                        else if (!muted)
+                        {
+                            startTape(std::max(1, samples(cutAt)));
+                            tapeInBuild = true;
+                        }
+                    }
+                }
             }
             renderChunk(L + done, R + done, chunk, s, t);
             if (buildPos >= 0.0)
@@ -1562,7 +1440,7 @@ private:
     void play(int pad, double velocity, const Settings& s, const Transport& t, bool timed, double beatsShorter)
     {
         if (pad < 0 || pad >= numPads) return;
-        if (tapeState == Tape::dying) endTape();         // the new sound starts clean
+        if (tapeState == Tape::dying && !tapeInBuild) endTape();         // the new sound starts clean
         choke = false;
         Voice* best = nullptr;
         for (auto& v : voices)
@@ -1582,9 +1460,9 @@ private:
             const double at = buildPos + inc * i;
             if (at >= cutAt - 1.0e-9 && cutAt < buildLength - 1.0e-9)
                 muted = true;
-            else if (at >= stutterFrom && stutterFrom < cutAt - 1.0e-9)
+            else if (at >= stutterFrom && at < dyingAt - 1.0e-9)
             {
-                const double window = cutAt - stutterFrom, y = at - stutterFrom;
+                const double window = dyingAt - stutterFrom, y = at - stutterFrom;
                 double start = 0.0, width = window * 0.5, beats = 0.25;
                 int region = 0;
                 for (; region < 3 && y >= start + width; ++region)
@@ -1626,18 +1504,50 @@ private:
             }
         }
         if (muted && muteGain <= 0.0 && !cleared)
-        {
-            cleared = true;                               // nothing of the build is left when the hits land
-            for (auto& v : voices)
-                if (v.active() && !v.isLatched()) v = Voice();
-            reverb.clear();
-        }
+            clearBuild();
+    }
+
+    // Nothing of the build is left when the hits land.
+    void clearBuild()
+    {
+        cleared = true;
+        for (auto& v : voices)
+            if (v.active() && !v.isLatched()) v = Voice();
+        reverb.clear();
+    }
+
+    static double tapeSeconds(const Settings& s, const Transport& t)
+    {
+        return std::min(maxTapeSeconds, lengthInBeats(std::min(std::max(s.tapeLength, 0), 3), t.beatsPerBar) * 60.0 / t.bpm);
+    }
+
+    void startTape(double samples)
+    {
+        tapeState = Tape::dying;
+        tapeLength = samples;
+        tapeTime = tapeDelay = tapeLow[0] = tapeLow[1] = 0.0;
+        tapeGain = 1.0;
+        tapeWrite = 4;
+        for (auto& b : tape) std::fill(b.begin(), b.begin() + 4, 0.0f);
+    }
+
+    // The build has slowed to a stop: quiet until the hits.
+    void endBuildTape()
+    {
+        tapeInBuild = false;
+        dyingAt = cutAt;
+        if (tapeState == Tape::dying)
+            tapeState = tapeTime >= tapeLength ? Tape::off : Tape::letGo;
+        if (!cleared) clearBuild();
+        muted = true;
+        muteGain = 0.0;
     }
 
     // What was playing hasn't been heard since the tape started slowing, so it can just go.
     void endTape()
     {
         tapeState = Tape::letGo;
+        tapeInBuild = false;
         for (auto& v : voices) v = Voice();
         reverb.clear();
         buildPos = -1.0;
@@ -1688,7 +1598,8 @@ private:
             tapeTime += 1.0;
             if (tapeState == Tape::dying && tapeTime >= tapeLength)
             {
-                endTape();
+                if (tapeInBuild) endBuildTape();
+                else endTape();
                 tapeState = Tape::off;
                 std::fill(L + i + 1, L + n, 0.0f);
                 std::fill(R + i + 1, R + n, 0.0f);
@@ -1757,7 +1668,7 @@ private:
 
     // Build and hit: stutter, then silence.
     std::vector<float> slice[2];
-    double cutAt = 0.0, stutterFrom = 0.0, muteGain = 1.0;
+    double cutAt = 0.0, dyingAt = 0.0, peakAt = 0.0, stutterFrom = 0.0, muteGain = 1.0;
     int sliceLength = 0, lastGroup = -1;
     bool muted = false, cleared = false;
 
@@ -1765,6 +1676,7 @@ private:
     static constexpr double maxTapeSeconds = 8.0;
     enum class Tape { off, dying, letGo };
     Tape tapeState = Tape::off;
+    bool tapeInBuild = false;                 // it belongs to the build, and the hits come after it
     std::vector<float> tape[2];
     size_t tapeWrite = 0;
     double tapeLength = 1.0, tapeTime = 0.0, tapeDelay = 0.0, tapeGain = 1.0, tapeLow[2] {};

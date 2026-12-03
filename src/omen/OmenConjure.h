@@ -82,7 +82,7 @@ inline PadSettings conjure(const PadSettings& now, Strength strength, uint32_t l
     }
 
     // There has to be something to hear: bring up the strongest unlocked ingredient.
-    const int ingredients = now.type == Type::impact ? 3 : now.type == Type::atmosphere ? 4 : now.type == Type::voice ? 3 : 0;
+    const int ingredients = now.type == Type::impact ? 3 : now.type == Type::atmosphere ? 4 : 0;
     double total = 0.0;
     for (int m = 0; m < ingredients; ++m) total += out.macro[(size_t)m];
     if (ingredients > 0 && total < 0.8)
