@@ -13,12 +13,12 @@ struct Sound
 
 inline const char* typeName(Type t)
 {
-    static constexpr const char* names[numTypes] = { "Riser", "Drop", "Impact", "Atmosphere", "Arp", "Swallow" };
+    static constexpr const char* names[numTypes] = { "Riser", "Drop", "Impact", "Atmosphere", "Arp", "Swallow", "Braam", "Machine" };
     return names[(int)t];
 }
 inline const char* pluralName(Type t)
 {
-    static constexpr const char* names[numTypes] = { "Risers", "Drops", "Impacts", "Atmospheres", "Arps", "Swallowed audio" };
+    static constexpr const char* names[numTypes] = { "Risers", "Drops", "Impacts", "Atmospheres", "Arps", "Swallowed audio", "Braams", "Machines" };
     return names[(int)t];
 }
 inline const char* shapeName(Shape s)
@@ -68,7 +68,19 @@ inline const MacroInfo& macroInfo(Type t, int i)
           { "REVERSE", "How much plays backwards. A rise at 100 % sucks the sound back into its own attack, right on the peak" },
           { "GIANT",   "Adds the same sound an octave down" },
           { "BRIGHT",  "How open the sound is. A rise opens up to it" },
-          { "SURGE",   "Rise: stays quiet, then surges at the end. Hit: dies away sooner. Die: the tape wobbles" } } };
+          { "SURGE",   "Rise: stays quiet, then surges at the end. Hit: dies away sooner. Die: the tape wobbles" } },
+        { { "BITE",    "How bright and brassy each blast gets" },
+          { "GROWL",   "A rough, throaty flutter" },
+          { "STACK",   "Adds octaves and a fifth on top, for size" },
+          { "SWELL",   "Low: hits at once. High: grows into the blast" },
+          { "BEND",    "How far the pitch sags towards the end (up to an octave)" },
+          { "PULSE",   "One long blast, or one every 2 beats, every beat, or every half beat" } },
+        { { "MOTOR",   "A growling engine on the key note" },
+          { "GEARS",   "Metal teeth landing in time with the song" },
+          { "SIREN",   "Hold: wails between the key note and its fifth. Rise: climbs into the key note. Hit and die: falls" },
+          { "SCRAPE",  "Metal dragged over metal" },
+          { "SPEED",   "How often the teeth land (1/4 to 1/32) and how fast the siren wails" },
+          { "RUST",    "Low: smooth and new. High: dirty, uneven and falling apart" } } };
     return info[(int)t][i];
 }
 
@@ -98,7 +110,21 @@ inline const std::vector<Sound>& sounds()
         return s;
     };
     const auto shaped = [](Sound s, Shape shape) { s.settings.shape = shape; return s; };
-    constexpr auto P = Type::arp, W = Type::swallow;
+    // WARP
+    const auto ring = [](Sound s, float amount, float tone) { s.settings.ring = amount; s.settings.ringTone = tone; return s; };
+    const auto reson = [](Sound s, float amount, int tune) { s.settings.reson = amount; s.settings.resonTune = tune; return s; };
+    const auto shifted = [](Sound s, float amount) { s.settings.shift = amount; return s; };
+    const auto crush = [](Sound s, float amount) { s.settings.crush = amount; return s; };
+    // rate: 0 = 1 bar, 1 = 1/2, 2 = 1/4, 3 = 1/4 triplet, 4 = 1/8, 5 = 1/8 triplet, 6 = 1/16, 7 = 1/32
+    const auto wobble = [](Sound s, float amount, int rate, WobbleTarget target)
+    {
+        s.settings.wobble = amount;
+        s.settings.wobbleRate = rate;
+        s.settings.wobbleTarget = target;
+        return s;
+    };
+    constexpr auto wPitch = WobbleTarget::pitch, wFilter = WobbleTarget::filter, wVolume = WobbleTarget::volume;
+    constexpr auto P = Type::arp, W = Type::swallow, B = Type::braam, M = Type::machine;
     constexpr auto rise = Shape::rise, hit = Shape::hit, hold = Shape::hold, die = Shape::die;
     constexpr auto R = Type::riser, D = Type::drop, I = Type::impact, A = Type::atmosphere;
     constexpr float open = 20000.0f;
@@ -181,6 +207,46 @@ inline const std::vector<Sound>& sounds()
         shaped(make("Frozen Moment",       W, 4, { 0.05f, 0.60f, 0.30f, 0.10f, 0.85f, 0.00f }, 0.00f, open, 0.75f, 1.6f, -10.5f, 8), hold),
         shaped(make("Power Cut",           W, 1, { 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 0.00f }, 0.00f, open, 0.05f, 1.0f, -3.0f, 9), die),
         shaped(make("Chewed Tape",         W, 2, { 0.40f, 0.15f, 0.15f, 0.20f, 0.80f, 0.90f }, 0.20f, open, 0.20f, 1.1f, -1.5f, 10), die),
+
+        // ---- braams ----
+        //                                      bite   growl  stack  swell  bend   pulse
+        withSub(make("Doom Herald",      B, 2, { 0.65f, 0.35f, 0.60f, 0.00f, 0.00f, 0.00f }, 0.25f, open, 0.45f, 1.3f, -4.5f, 1), 0.70f, 1.5f),
+        withSub(make("Fallen Titan",     B, 3, { 0.50f, 0.55f, 0.40f, 0.00f, 0.75f, 0.00f }, 0.35f, open, 0.50f, 1.2f, -8.0f, 2), 0.90f, 2.0f),
+        make("Warhorn",                  B, 2, { 0.45f, 0.10f, 0.15f, 0.25f, 0.00f, 0.00f }, 0.10f, 9000, 0.60f, 1.1f, -3.0f, 3),
+        withSub(make("March of Iron",    B, 3, { 0.75f, 0.30f, 0.55f, 0.00f, 0.00f, 0.25f }, 0.40f, open, 0.30f, 1.2f, -4.5f, 4), 0.50f, 1.0f),
+        make("Dragon's Throat",          B, 3, { 0.60f, 1.00f, 0.30f, 0.15f, 0.40f, 0.00f }, 0.50f, open, 0.35f, 1.3f, -5.5f, 5),
+        make("Sun Eater",                B, 3, { 0.85f, 0.20f, 1.00f, 0.75f, 0.00f, 0.00f }, 0.20f, open, 0.50f, 1.5f, -7.0f, 6),
+        withSub(make("Last Trumpet",     B, 4, { 0.55f, 0.15f, 0.85f, 0.45f, 0.30f, 0.00f }, 0.10f, open, 0.75f, 1.4f, -9.5f, 7), 0.50f, 3.0f),
+        withSub(make("Jackboot",         B, 2, { 0.90f, 0.45f, 0.35f, 0.00f, 0.00f, 0.60f }, 0.60f, open, 0.15f, 1.0f, -2.5f, 8), 0.60f, 0.8f),
+        withSub(make("Buried Giant",     B, 3, { 0.20f, 0.65f, 0.10f, 0.10f, 0.50f, 0.00f }, 0.30f, 1800, 0.65f, 1.0f, -6.5f, 9), 1.00f, 2.5f),
+        reson(make("Burning Organ", B, 3, { 0.70f, 0.20f, 0.80f, 0.10f, 0.00f, 0.00f }, 0.35f, open, 0.65f, 1.4f, -10.0f, 10), 0.45f, 12),
+
+        // ---- machines ----
+        //                                      motor  gears  siren  scrape speed  rust
+        shaped(make("Air Raid",          M, 4, { 0.10f, 0.00f, 1.00f, 0.05f, 0.30f, 0.15f }, 0.20f, open, 0.60f, 1.2f, -8.0f, 1), hold),
+        shaped(make("Factory Floor",     M, 4, { 0.70f, 0.80f, 0.00f, 0.25f, 0.55f, 0.45f }, 0.25f, open, 0.30f, 1.4f, -6.5f, 2), hold),
+        shaped(make("Rust Choir",        M, 4, { 0.25f, 0.10f, 0.15f, 1.00f, 0.15f, 0.70f }, 0.10f, open, 0.70f, 1.6f, -7.5f, 3), hold),
+        shaped(make("Idle Engine",       M, 4, { 1.00f, 0.15f, 0.00f, 0.05f, 0.30f, 0.60f }, 0.35f, 5000, 0.20f, 1.0f, -7.0f, 4), hold),
+        shaped(make("Spin Up",           M, 3, { 0.80f, 0.55f, 0.40f, 0.15f, 0.55f, 0.35f }, 0.25f, open, 0.25f, 1.2f, 0.5f, 5), rise),
+        shaped(make("Red Alert",         M, 4, { 0.15f, 0.20f, 1.00f, 0.10f, 0.30f, 0.20f }, 0.30f, open, 0.45f, 1.3f, -0.5f, 6), rise),
+        shaped(make("Assembly Line",     M, 4, { 0.40f, 1.00f, 0.10f, 0.35f, 0.80f, 0.40f }, 0.35f, open, 0.25f, 1.5f, -1.5f, 7), rise),
+        withSub(shaped(make("Steel Trap", M, 1, { 0.30f, 1.00f, 0.00f, 0.35f, 0.10f, 0.30f }, 0.40f, open, 0.40f, 1.4f, -0.5f, 8), hit), 0.80f, 1.2f),
+        withSub(shaped(make("Press Plate", M, 2, { 0.90f, 0.90f, 0.10f, 0.20f, 0.30f, 0.80f }, 0.55f, open, 0.30f, 1.2f, -2.5f, 9), hit), 0.90f, 1.5f),
+        shaped(make("Blackout",          M, 2, { 0.90f, 0.25f, 0.45f, 0.10f, 0.55f, 0.30f }, 0.20f, open, 0.35f, 1.2f, -1.5f, 10), die),
+        shaped(make("Reactor Fails",     M, 3, { 0.55f, 0.40f, 1.00f, 0.30f, 0.80f, 0.60f }, 0.35f, open, 0.50f, 1.4f, -7.0f, 11), die),
+        shaped(make("Grind to a Halt",   M, 3, { 0.50f, 0.90f, 0.00f, 0.80f, 0.80f, 0.90f }, 0.35f, open, 0.30f, 1.4f, -4.0f, 12), die),
+
+        // ---- the other types, warped ----
+        crush(wobble(make("Dead Channel", R, 3, { 0.30f, 0.25f, 0.85f, 0.00f, 0.20f, 0.40f }, 0.15f, open, 0.30f, 1.4f, -0.5f, 11), 0.60f, 6, wVolume), 0.55f),
+        shifted(reson(make("Black Siren", R, 4, { 0.67f, 0.90f, 0.70f, 0.00f, 0.30f, 0.50f }, 0.20f, open, 0.45f, 1.3f, -4.0f, 12), 0.18f, 7), 0.15f),
+        wobble(withSub(make("Wormquake", D, 3, { 0.40f, 0.30f, 0.90f, 0.20f, 0.60f, 0.40f }, 0.55f, open, 0.10f, 1.2f, -2.5f, 11), 0.60f, 2.0f), 0.65f, 4, wFilter),
+        ring(make("Signal Lost",         D, 2, { 0.85f, 0.40f, 0.40f, 0.10f, 0.50f, 0.10f }, 0.20f, open, 0.35f, 1.3f, -4.5f, 12), 0.65f, 0.55f),
+        reson(withSub(make("Tin Cathedral", I, 2, { 0.60f, 0.85f, 0.35f, 0.40f, 0.40f, 0.50f }, 0.20f, open, 0.50f, 1.5f, -2.0f, 11), 0.70f, 1.8f), 0.80f, 0),
+        crush(make("8-Bit Apocalypse",   I, 2, { 0.90f, 0.80f, 0.10f, 0.55f, 0.50f, 0.60f }, 0.30f, open, 0.20f, 1.3f, 0.0f, 12), 0.70f),
+        ring(wobble(make("Drowned Radio", A, 4, { 0.35f, 0.70f, 0.40f, 0.30f, 0.50f, 0.20f }, 0.15f, 6000, 0.55f, 1.4f, -1.0f, 11), 0.50f, 1, wFilter), 0.45f, 0.35f),
+        reson(make("Pipe Dream",         A, 4, { 0.15f, 0.25f, 0.90f, 0.10f, 0.60f, 0.10f }, 0.00f, open, 0.70f, 1.6f, -10.0f, 12), 0.85f, 12),
+        wobble(arp(make("Broken Arcade", P, 3, { 0.60f, 0.75f, 0.33f, 0.40f, 0.60f, 0.50f }, 0.10f, open, 0.25f, 1.3f, 1.0f, 11), ArpSynth::pulse, ArpPattern::up, 5, 2), 0.35f, 2, wPitch),
+        reson(arp(make("Frost Machine",  P, 4, { 0.70f, 0.55f, 0.33f, 0.30f, 0.80f, 0.80f }, 0.05f, open, 0.55f, 1.5f, -7.0f, 12), ArpSynth::glass, ArpPattern::random, 0, 2), 0.55f, 19),
     };
     return list;
 }
@@ -223,6 +289,12 @@ inline const std::vector<Kit>& kits()
           0.62f, 0.45f, 0, { 4, 2, -1 } },
         { "Dead Air", { "Serrated", "Neon Ascent", "Breakdown Bomb", "808 Grave", "Bonebreak", "World Ender", "Machine Hum", "Swarm" },
           0.30f, 0.50f, 0, { 4, 2, -1 }, 3, 2 },
+        { "Blockbuster", { "Red Alert", "Event Horizon", "Deepest Hell", "Wormquake", "Doom Herald", "Fallen Titan", "Last Trumpet", "Dread" },
+          0.65f, 0.48f, 0, { 4, 2, -1 }, 2, 0 },
+        { "Foundry", { "Assembly Line", "Spin Up", "Breakdown Bomb", "Blackout", "Steel Trap", "Press Plate", "Factory Floor", "Rust Choir" },
+          0.35f, 0.52f, 0, { 4, 2, -1 } },
+        { "Lost Signal", { "Dead Channel", "Black Siren", "Signal Lost", "Wormquake", "Tin Cathedral", "8-Bit Apocalypse", "Drowned Radio", "Broken Arcade" },
+          0.45f, 0.45f, 0, { 4, 3, -1 }, 1, 1 },
     };
     return list;
 }

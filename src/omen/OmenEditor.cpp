@@ -16,6 +16,8 @@ juce::Colour typeColour(Type t)
         case Type::impact: return th.pink;
         case Type::arp:    return juce::Colour(0xff6dffc0);
         case Type::swallow: return juce::Colour(0xffff5a5a);
+        case Type::braam: return juce::Colour(0xffffb03a);
+        case Type::machine: return juce::Colour(0xffa8bccf);
         case Type::atmosphere: break;
     }
     return th.blue;
@@ -70,6 +72,35 @@ void drawTypeGlyph(juce::Graphics& g, Type t, juce::Rectangle<float> r, juce::Co
                     i == 0 ? p.startNewSubPath(at(x, y)) : p.lineTo(at(x, y));
                 }
             break;
+        case Type::braam:
+            // A horn, and what comes out of it.
+            p.startNewSubPath(at(0.02f, 0.44f));
+            p.quadraticTo(at(0.40f, 0.42f), at(0.56f, 0.12f));
+            p.lineTo(at(0.56f, 0.88f));
+            p.quadraticTo(at(0.40f, 0.58f), at(0.02f, 0.56f));
+            p.closeSubPath();
+            for (int i = 0; i < 2; ++i)
+            {
+                const float x = 0.70f + 0.16f * (float)i, h = 0.20f + 0.16f * (float)i;
+                p.startNewSubPath(at(x, 0.5f - h));
+                p.quadraticTo(at(x + 0.12f, 0.5f), at(x, 0.5f + h));
+            }
+            break;
+        case Type::machine:
+        {
+            const auto c = r.getCentre();
+            const float big = juce::jmin(r.getWidth(), r.getHeight()) * 0.5f;
+            constexpr int teeth = 8;
+            for (int i = 0; i < teeth * 4; ++i)
+            {
+                const float a = ((float)i - 0.5f) / (teeth * 4) * juce::MathConstants<float>::twoPi, q = i % 4 < 2 ? big : big * 0.74f;
+                const auto pt = c + juce::Point<float>(std::cos(a) * q, std::sin(a) * q);
+                i == 0 ? p.startNewSubPath(pt) : p.lineTo(pt);
+            }
+            p.closeSubPath();
+            p.addEllipse(juce::Rectangle<float>(big * 0.6f, big * 0.6f).withCentre(c));
+            break;
+        }
         case Type::atmosphere:
             for (int i = 0; i < 3; ++i)
             {
@@ -215,10 +246,13 @@ void WaveView::refresh()
     const auto& k = s.pads[(size_t)pad];
     juce::String now;
     now << pad << ' ' << (int)k.type << ' ' << k.length << ' ' << k.tune << ' ' << k.variation << ' ' << s.key << ' '
-        << juce::String(t.bpm, 1) << ' ' << t.beatsPerBar << ' ' << s.spaceSize << ' ' << s.spaceTone << ' ' << s.outputDb;
+        << juce::String(t.bpm, 1) << ' ' << t.beatsPerBar << ' ' << s.spaceSize << ' ' << s.spaceTone << ' ' << s.outputDb
+        << ' ' << s.chaos << ' ' << s.doom;
     for (float v : k.macro) now << ' ' << v;
     for (float v : { k.drive, k.filterHz, k.space, k.width, k.levelDb, k.sub, k.subSeconds }) now << ' ' << v;
     for (int v : { k.arpSynth, k.arpPattern, k.arpChord, k.arpRate, (int)k.shape }) now << ' ' << v;
+    for (float v : { k.ring, k.ringTone, k.reson, k.shift, k.crush, k.wobble }) now << ' ' << v;
+    for (int v : { k.resonTune, k.wobbleRate, (int)k.wobbleTarget }) now << ' ' << v;
     now << ' ' << (juce::int64)(juce::pointer_sized_int)k.clip;
 
     const auto ms = juce::Time::getMillisecondCounter();
@@ -728,6 +762,46 @@ void SwallowTile::paint(juce::Graphics& g)
 }
 
 // ===========================================================================
+PageTabs::PageTabs() : accent(arcaneTheme().cyan)
+{
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    setTooltip("SOUND: what this pad is made of. WARP: ring modulation, a resonator, frequency shift, crush and wobble.");
+}
+
+void PageTabs::mouseDown(const juce::MouseEvent& e)
+{
+    if (!e.mods.isPopupMenu() && onChange)
+        onChange(e.x >= getWidth() / 2 ? 1 : 0);
+}
+
+void PageTabs::paint(juce::Graphics& g)
+{
+    useThemeOf(*this);
+    const auto r = getLocalBounds().toFloat().reduced(0.5f);
+    g.setColour(currentTheme().control);
+    g.fillRoundedRectangle(r, 8.0f);
+    for (int i = 0; i < 2; ++i)
+    {
+        auto half = r.withWidth(r.getWidth() * 0.5f).translated(i * r.getWidth() * 0.5f, 0.0f).reduced(2.5f);
+        if (i == page)
+        {
+            g.setColour(accent.withAlpha(0.24f));
+            g.fillRoundedRectangle(half, 6.0f);
+        }
+        if (i == 1 && lit)
+        {
+            g.setColour(pink);
+            g.fillEllipse(half.getRight() - 8.0f, half.getY() + 3.0f, 5.0f, 5.0f);
+        }
+        g.setColour(i == page ? accent.brighter(0.2f) : muted);
+        g.setFont(font(10.5f, true, 0.08f));
+        g.drawText(i == 0 ? "SOUND" : "WARP", half, juce::Justification::centred, false);
+    }
+    g.setColour(accent.withAlpha(isMouseOver() ? 0.9f : 0.5f));
+    g.drawRoundedRectangle(r, 8.0f, 1.2f);
+}
+
+// ===========================================================================
 static constexpr int firstOwnItem = 1000;        // menu IDs: built-in sounds from 1, the user's from here
 
 PadControls::PadControls(OmenAudioProcessor& p, int index)
@@ -736,20 +810,50 @@ PadControls::PadControls(OmenAudioProcessor& p, int index)
       length(p.state, padID(index, "Length"), arcaneTheme().cyan),
       shape(p.state, padID(index, "Shape"), arcaneTheme().cyan),
       tune(p.state, padID(index, "Tune"), "TUNE", arcaneTheme().cyan),
-      variation(p.state, padID(index, "Variation"), "VARIATION", arcaneTheme().cyan),
+      variation(p.state, padID(index, "Variation"), "VARY", arcaneTheme().cyan),
       drive(p.state, padID(index, "Drive"), "DRIVE"),
       filter(p.state, padID(index, "Filter"), "FILTER"),
       space(p.state, padID(index, "Space"), "SPACE"),
       width(p.state, padID(index, "Width"), "WIDTH"),
       level(p.state, padID(index, "Level"), "LEVEL"),
       sub(p.state, padID(index, "Sub"), "SUB"),
-      subLength(p.state, padID(index, "SubLength"), "SUB LENGTH")
+      subLength(p.state, padID(index, "SubLength"), "SUB LENGTH"),
+      ring(p.state, padID(index, "Ring"), "RING"),
+      ringTone(p.state, padID(index, "RingTone"), "RING TONE"),
+      reson(p.state, padID(index, "Reson"), "RESON"),
+      resonTune(p.state, padID(index, "ResonTune"), "RESON TUNE"),
+      shift(p.state, padID(index, "Shift"), "SHIFT"),
+      crush(p.state, padID(index, "Crush"), "CRUSH"),
+      wobble(p.state, padID(index, "Wobble"), "WOBBLE"),
+      wobbleTarget(p.state, padID(index, "WobbleTarget"), arcaneTheme().cyan)
 {
     for (juce::Component* c : std::initializer_list<juce::Component*> {
              &soundBox, &saveSound, &deleteSound, &type, &length, &tune, &variation, &drive, &filter, &space, &width, &level, &sub, &subLength })
         addAndMakeVisible(c);
     addChildComponent(shape);
     addChildComponent(swallow);
+    type.setSameSizeText(true);
+    length.setSameSizeText(true);
+    addAndMakeVisible(tabs);
+    tabs.onChange = [this](int page) { showPage(page == 1); };
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &ring, &ringTone, &reson, &resonTune, &shift, &crush, &wobble, &wobbleRate, &wobbleTarget })
+        addChildComponent(c);
+    ring.getSlider().setTooltip("Multiplies the sound by a tone, for metallic, robotic and broken-radio sounds");
+    ringTone.getSlider().setTooltip("The tone RING uses. Low: a fast tremble. High: bells and robots");
+    reson.getSlider().setTooltip("Rings the sound through a metal tube, tuned to the key");
+    resonTune.getSlider().setTooltip("The tube's note, in semitones from the key");
+    shift.getSlider().setTooltip("Slides every frequency up or down by the same amount, which puts them out of tune with each other. "
+                                 "Double-click for off.");
+    for (auto* k : { &shift, &resonTune }) k->getSlider().getProperties().set("fromMiddle", true);
+    crush.getSlider().setTooltip("Fewer bits and a lower sample rate, like an old sampler or a dying radio");
+    wobble.getSlider().setTooltip("Moves the pitch, filter or volume in time with the song. Whatever rises peaks at full strength.");
+    wobbleTarget.setTooltip("What the wobble moves");
+    if (auto* c = dynamic_cast<juce::AudioParameterChoice*>(p.state.getParameter(padID(pad, "WobbleRate"))))
+        wobbleRate.addItemList(c->choices, 1);
+    wobbleRate.setJustificationType(juce::Justification::centred);
+    wobbleRate.setTooltip("How long each wobble takes");
+    wobbleRateAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(p.state, padID(pad, "WobbleRate"), wobbleRate);
+    warpPage = (bool)p.state.state.getProperty("warpPage", false);
     for (int m = 0; m < numMacros; ++m)
     {
         macros[(size_t)m] = std::make_unique<Knob>(p.state, macroID(pad, m), "");
@@ -858,9 +962,18 @@ juce::Component& PadControls::lockable(int which)
         case lockLevel:     return level;
         case lockSub:       return sub;
         case lockSubLength: return subLength;
+        case lockRing:      return ring;
+        case lockRingTone:  return ringTone;
+        case lockReson:     return reson;
+        case lockResonTune: return resonTune;
+        case lockShift:     return shift;
+        case lockCrush:     return crush;
+        case lockWobble:    return wobble;
+        case lockWobbleRate:   return wobbleRate;
+        case lockWobbleTarget: return wobbleTarget;
         default: break;
     }
-    if (which >= lockArpSynth)
+    if (which >= lockArpSynth && which <= lockArpRate)
         return arpBoxes[(size_t)(which - lockArpSynth)];
     return *macros[(size_t)(which - lockMacro)];
 }
@@ -871,6 +984,25 @@ bool PadControls::showsSub() const
     s.type = shownType;
     s.shape = shownShape;
     return hasSub(s);
+}
+
+void PadControls::showPage(bool warp)
+{
+    warpPage = warp;
+    processor.state.state.setProperty("warpPage", warp, nullptr);
+    showType(shownType, shownShape);
+    refresh();
+}
+
+void PadControls::paint(juce::Graphics& g)
+{
+    if (!warpPage)
+        return;
+    useThemeOf(*this);
+    g.setFont(font(10.0f, true, 0.18f));
+    g.setColour(muted);
+    g.drawText("EVERY", wobbleRate.getBounds().translated(0, -24).withHeight(16), juce::Justification::centred, false);
+    g.drawText("WOBBLES THE", wobbleTarget.getBounds().translated(0, -24).withHeight(16), juce::Justification::centred, false);
 }
 
 void PadControls::showType(Type t, Shape s)
@@ -892,8 +1024,21 @@ void PadControls::showType(Type t, Shape s)
     for (auto* k : { &sub, &subLength })
     {
         k->setAccent(c);
-        k->setVisible(showsSub());
+        k->setVisible(showsSub() && !warpPage);
     }
+    for (auto& m : macros)
+        m->setVisible(!warpPage);
+    for (auto* k : { &drive, &filter, &space, &width })
+        k->setVisible(!warpPage);
+    for (auto* k : { &ring, &ringTone, &reson, &resonTune, &shift, &crush, &wobble })
+    {
+        k->setAccent(c);
+        k->setVisible(warpPage);
+    }
+    wobbleRate.setVisible(warpPage);
+    wobbleTarget.setVisible(warpPage);
+    wobbleTarget.setAccent(c);
+    tabs.setAccent(c);
     for (auto& b : arpBoxes)
         b.setVisible(t == Type::arp);
     shape.setAccent(c);
@@ -909,13 +1054,14 @@ void PadControls::resized()
 {
     if (getWidth() == 0)
         return;
-    soundBox.setBounds(20, 18, 176, 36);
-    saveSound.setBounds(200, 18, 34, 36);
-    deleteSound.setBounds(236, 18, 34, 36);
-    type.setBounds(278, 20, getWidth() - 278 - 20, 32);
-    length.setBounds(20, 68, 424, 30);
-    variation.setBounds(getWidth() - 20 - 126, 64, 126, 38);
-    tune.setBounds(getWidth() - 20 - 126 - 10 - 126, 64, 126, 38);
+    soundBox.setBounds(20, 18, 152, 36);
+    saveSound.setBounds(175, 18, 32, 36);
+    deleteSound.setBounds(208, 18, 32, 36);
+    type.setBounds(247, 20, getWidth() - 247 - 20, 32);
+    length.setBounds(20, 68, 336, 30);
+    tabs.setBounds(366, 66, 118, 34);
+    variation.setBounds(getWidth() - 20 - 106, 64, 106, 38);
+    tune.setBounds(getWidth() - 20 - 106 - 8 - 106, 64, 106, 38);
     const int w = (getWidth() - 40) / numMacros;
     for (int m = 0; m < numMacros; ++m)
         macros[(size_t)m]->setBounds(20 + m * w + (w - 104) / 2, 272, 104, 118);
@@ -926,6 +1072,15 @@ void PadControls::resized()
     const int w2 = (getWidth() - 40) / (int)row.size();
     for (int i = 0; i < (int)row.size(); ++i)
         row[(size_t)i]->setBounds(20 + i * w2 + (w2 - 92) / 2, 406, 92, 100);
+
+    Knob* const warps[] { &ring, &ringTone, &reson, &resonTune, &shift, &crush };
+    for (int i = 0; i < 6; ++i)
+        warps[i]->setBounds(macros[(size_t)i]->getBounds());
+    wobble.setBounds(26, 406, 92, 100);
+    wobbleRate.setBounds(142, 444, 120, 32);
+    wobbleTarget.setBounds(290, 444, 260, 32);
+    if (warpPage)
+        level.setBounds(getWidth() - 20 - 120, 406, 92, 100);
 
     const int boxW = (getWidth() - 40 - 92 - 3 * 10) / 4;
     for (int i = 0; i < (int)arpBoxes.size(); ++i)
@@ -940,8 +1095,10 @@ void PadControls::resized()
     {
         const auto& control = lockable(i);
         const auto b = control.getBounds();
-        locks[(size_t)i].setBounds(i >= lockArpSynth ? juce::Rectangle<int>(b.getX() + 2, b.getY() + 4, 20, 22)
-                                                     : juce::Rectangle<int>(b.getRight() - 20, b.getY(), 22, 22));
+        const bool box = (i >= lockArpSynth && i <= lockArpRate) || i == lockWobbleRate;
+        locks[(size_t)i].setBounds(box ? juce::Rectangle<int>(b.getX() + 2, b.getY() + 4, 20, 22)
+                                       : i == lockWobbleTarget ? juce::Rectangle<int>(b.getRight() - 22, b.getY() - 26, 22, 22)
+                                                               : juce::Rectangle<int>(b.getRight() - 20, b.getY(), 22, 22));
         locks[(size_t)i].setVisible(control.isVisible());
     }
 }
@@ -958,6 +1115,8 @@ void PadControls::refresh()
     for (int i = 0; i < numLocks; ++i)
         locks[(size_t)i].setLocked(mage::omen::isLocked(locked, i));
     deleteSound.setEnabled(processor.ownSoundOn(pad) != nullptr);
+    const auto now = processor.readSettings().pads[(size_t)pad];
+    tabs.show(warpPage ? 1 : 0, now.ring > 0.0f || now.reson > 0.0f || now.crush > 0.0f || now.wobble > 0.0f || std::abs(now.shift) > 0.02f);
     if (shownType == Type::swallow)
         swallow.showClip(processor.clipName(pad));
     const auto name = processor.padName(pad);
@@ -979,6 +1138,11 @@ std::vector<std::pair<juce::Component*, juce::String>> PadControls::learnables()
     all.push_back({ &sub, padID(pad, "Sub") });
     all.push_back({ &subLength, padID(pad, "SubLength") });
     all.push_back({ &shape, padID(pad, "Shape") });
+    const std::pair<juce::Component*, const char*> warps[] {
+        { &ring, "Ring" }, { &ringTone, "RingTone" }, { &reson, "Reson" }, { &resonTune, "ResonTune" }, { &shift, "Shift" },
+        { &crush, "Crush" }, { &wobble, "Wobble" }, { &wobbleRate, "WobbleRate" }, { &wobbleTarget, "WobbleTarget" } };
+    for (const auto& [control, what] : warps)
+        all.push_back({ control, padID(pad, what) });
     return all;
 }
 
@@ -1009,11 +1173,136 @@ void Panel::BuildButton::paint(juce::Graphics& g)
     g.drawText("BUILD & HIT", in, juce::Justification::centred, false);
 }
 
+// ===========================================================================
+DoomPad::DoomPad(juce::AudioProcessorValueTreeState& s)
+    : chaosAttachment(*s.getParameter("chaos"), [this](float v) { chaos = v; repaint(); }, s.undoManager),
+      doomAttachment(*s.getParameter("doom"), [this](float v) { doom = v; repaint(); }, s.undoManager)
+{
+    chaosAttachment.sendInitialUpdate();
+    doomAttachment.sendInitialUpdate();
+    setTooltip("Drag to change everything Omen plays. Right: wilder. Up: heavier and darker. Double-click: back to normal.");
+    setMouseCursor(juce::MouseCursor::CrosshairCursor);
+}
+
+void DoomPad::moveTo(juce::Point<float> at)
+{
+    const auto f = field();
+    chaosAttachment.setValueAsPartOfGesture(juce::jlimit(0.0f, 1.0f, (at.x - f.getX()) / f.getWidth()));
+    doomAttachment.setValueAsPartOfGesture(juce::jlimit(0.0f, 1.0f, (f.getBottom() - at.y) / f.getHeight()));
+}
+
+void DoomPad::mouseDown(const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() || dragging)
+        return;
+    dragging = true;
+    chaosAttachment.beginGesture();
+    doomAttachment.beginGesture();
+    if (e.getNumberOfClicks() < 2)
+    {
+        moveTo(e.position);
+        return;
+    }
+    // Double-click: back to calm.
+    chaosAttachment.setValueAsPartOfGesture(0.0f);
+    doomAttachment.setValueAsPartOfGesture(0.0f);
+    mouseUp(e);
+}
+
+void DoomPad::mouseDrag(const juce::MouseEvent& e) { if (dragging) moveTo(e.position); }
+
+void DoomPad::mouseUp(const juce::MouseEvent&)
+{
+    if (!dragging)
+        return;
+    dragging = false;
+    chaosAttachment.endGesture();
+    doomAttachment.endGesture();
+    repaint();
+}
+
+void DoomPad::refresh(float loudness)
+{
+    const float target = juce::jlimit(0.0f, 1.0f, loudness * 1.4f), was = glow;
+    glow += (target > glow ? 0.6f : 0.12f) * (target - glow);
+    if (chaos > 0.001f || std::abs(glow - was) > 0.002f)
+    {
+        time += 1.0f / 30.0f;
+        repaint();
+    }
+}
+
+void DoomPad::paint(juce::Graphics& g)
+{
+    useThemeOf(*this);
+    const auto r = getLocalBounds().toFloat().reduced(1.0f), f = field();
+    const juce::Colour red(0xffff4a4a);
+    const auto mood = cyan.interpolatedWith(pink, chaos).interpolatedWith(red, doom * 0.8f);
+    juce::Path frame;
+    frame.addRoundedRectangle(r, 10.0f);
+    {
+        juce::Graphics::ScopedSaveState save(g);
+        g.reduceClipRegion(frame);
+        g.setColour(juce::Colour(0xff05060c));
+        g.fillRect(r);
+        juce::ColourGradient heat(red.withAlpha(0.10f + 0.28f * doom), r.getCentreX(), r.getY(), juce::Colours::transparentBlack, r.getCentreX(), r.getBottom(), false);
+        g.setGradientFill(heat);
+        g.fillRect(r);
+        juce::ColourGradient side(pink.withAlpha(0.08f + 0.24f * chaos), r.getRight(), r.getCentreY(), juce::Colours::transparentBlack, r.getX(), r.getCentreY(), false);
+        g.setGradientFill(side);
+        g.fillRect(r);
+
+        // A grid that buckles with chaos and sags towards the puck with doom.
+        const juce::Point<float> puck { f.getX() + chaos * f.getWidth(), f.getBottom() - doom * f.getHeight() };
+        const auto bend = [&](float x, float y)
+        {
+            juce::Point<float> p { f.getX() + x * f.getWidth(), f.getY() + y * f.getHeight() };
+            p.x += chaos * 5.0f * std::sin(y * 9.0f + time * 3.1f + x * 4.0f);
+            p.y += chaos * 5.0f * std::sin(x * 8.0f - time * 2.3f + y * 5.0f);
+            const auto d = puck - p;
+            return p + d * (0.55f * doom * std::exp(-(d.x * d.x + d.y * d.y) / 1100.0f));
+        };
+        juce::Path grid;
+        constexpr int lines = 8, steps = 24;
+        for (int k = 0; k <= lines; ++k)
+            for (int way = 0; way < 2; ++way)
+                for (int i = 0; i <= steps; ++i)
+                {
+                    const float a = (float)k / lines, b = (float)i / steps;
+                    const auto p = way == 0 ? bend(a, b) : bend(b, a);
+                    i == 0 ? grid.startNewSubPath(p) : grid.lineTo(p);
+                }
+        g.setColour(mood.withAlpha(0.20f + 0.25f * glow));
+        g.strokePath(grid, juce::PathStrokeType(1.0f));
+
+        g.setFont(font(9.0f, true, 0.18f));
+        g.setColour(ivory.withAlpha(0.35f + 0.4f * (1.0f - juce::jmax(chaos, doom))));
+        g.drawText("CALM", f.reduced(14.0f, 3.0f), juce::Justification::bottomLeft, false);
+        g.setColour(ivory.withAlpha(0.55f + 0.45f * chaos));
+        g.drawText("CHAOS", f.reduced(5.0f, 3.0f), juce::Justification::bottomRight, false);
+        g.setColour(ivory.withAlpha(0.55f + 0.45f * doom));
+        g.drawText("DOOM", f.reduced(5.0f, 3.0f), juce::Justification::topLeft, false);
+
+        const float size = 7.0f + 2.0f * glow, halo = 20.0f + 16.0f * glow + (dragging ? 6.0f : 0.0f);
+        g.setGradientFill(juce::ColourGradient(mood.withAlpha(0.55f), puck, mood.withAlpha(0.0f), puck.translated(halo, 0.0f), true));
+        g.fillEllipse(juce::Rectangle<float>(halo * 2.0f, halo * 2.0f).withCentre(puck));
+        g.setColour(juce::Colour(0xff05060c));
+        g.fillEllipse(juce::Rectangle<float>(size * 2.0f, size * 2.0f).withCentre(puck));
+        g.setColour(ivory);
+        g.drawEllipse(juce::Rectangle<float>(size * 2.0f, size * 2.0f).withCentre(puck), 2.0f);
+        g.setColour(mood);
+        g.fillEllipse(juce::Rectangle<float>(size * 0.9f, size * 0.9f).withCentre(puck));
+    }
+    g.setColour(mood.withAlpha(isMouseOver() || dragging ? 0.9f : 0.45f));
+    g.strokePath(frame, juce::PathStrokeType(1.2f));
+}
+
 Panel::Panel(OmenAudioProcessor& p, bool isStandalone)
     : processor(p), standalone(isStandalone), wave(p),
       exportPad(p, "DRAG\nTO DAW", [this] { return selected; }),
       exportBuild(p, "DRAG TO DAW", [] { return buildTake; }),
       strength(p.state),
+      doomPad(p.state),
       key(p.state, "key", "KEY", arcaneTheme().cyan),
       tempo(p.state, "tempo", "TEMPO", arcaneTheme().cyan),
       spaceSize(p.state, "spaceSize", "SIZE", arcaneTheme().blue),
@@ -1029,7 +1318,7 @@ Panel::Panel(OmenAudioProcessor& p, bool isStandalone)
         addAndMakeVisible(*pads[(size_t)i]);
     }
     for (juce::Component* c : std::initializer_list<juce::Component*> {
-             &wave, &conjure, &strength, &exportPad, &exportBuild, &build, &prophecy, &tape, &stop, &buildPad, &key, &tempo, &spaceSize, &spaceTone, &output, &meter,
+             &wave, &conjure, &strength, &exportPad, &exportBuild, &build, &prophecy, &tape, &doomPad, &stop, &buildPad, &key, &tempo, &spaceSize, &spaceTone, &output, &meter,
              &presetBox, &prevPreset, &nextPreset, &savePreset, &deletePreset, &undo, &redo })
         addAndMakeVisible(c);
 
@@ -1187,13 +1476,15 @@ void Panel::placeWave()
 
 void Panel::collectLearnables()
 {
-    for (auto* c : std::initializer_list<juce::Component*> { &key, &spaceSize, &spaceTone, &output })
+    for (auto* c : std::initializer_list<juce::Component*> { &key, &spaceSize, &spaceTone, &output, &doomPad })
         c->removeMouseListener(this);
     learnables = controls->learnables();
     learnables.push_back({ &key, "key" });
     learnables.push_back({ &spaceSize, "spaceSize" });
     learnables.push_back({ &spaceTone, "spaceTone" });
     learnables.push_back({ &output, "output" });
+    learnables.push_back({ &doomPad, "chaos" });        // right-clicking it offers both
+    learnables.push_back({ &doomPad, "doom" });
     for (auto& [control, id] : learnables)
         control->addMouseListener(this, true);
 }
@@ -1246,10 +1537,11 @@ void Panel::resized()
     stop.setBounds(sx, ba.getY() + 122, 116, 48);
 
     const auto sa = spaceArea();
-    spaceSize.setBounds(sa.getX() + 20, sa.getY() + 44, 94, 112);
-    spaceTone.setBounds(sa.getX() + 118, sa.getY() + 44, 94, 112);
-    output.setBounds(sa.getX() + 238, sa.getY() + 44, 94, 112);
-    meter.setBounds(sa.getRight() - 36, sa.getY() + 16, 14, sa.getHeight() - 32);
+    spaceSize.setBounds(sa.getX() + 12, sa.getY() + 28, 72, 74);
+    spaceTone.setBounds(sa.getX() + 88, sa.getY() + 28, 72, 74);
+    output.setBounds(sa.getX() + 12, sa.getY() + 104, 72, 74);
+    meter.setBounds(sa.getX() + 117, sa.getY() + 108, 14, 66);
+    doomPad.setBounds(doomArea().reduced(13));
 }
 
 void Panel::paint(juce::Graphics& g)
@@ -1294,6 +1586,7 @@ void Panel::paint(juce::Graphics& g)
     const auto type = processor.readSettings().pads[(size_t)juce::jmax(0, selected)].type;
     drawPanel(g, controlArea().toFloat(), typeColour(type), 16.0f);
     drawPanel(g, buildArea().toFloat(), pink, 16.0f);
+    drawPanel(g, doomArea().toFloat(), violet, 16.0f);
     drawPanel(g, spaceArea().toFloat(), blue, 16.0f);
 
     // Line between a sound's own knobs and the ones every type shares.
@@ -1318,7 +1611,7 @@ void Panel::paint(juce::Graphics& g)
     const auto sa = spaceArea();
     g.setColour(blue);
     g.setFont(font(11.0f, true, 0.24f));
-    g.drawText("SPACE", juce::Rectangle<int>(sa.getX() + 20, sa.getY() + 16, 192, 14), juce::Justification::centred, false);
+    g.drawText("SPACE", juce::Rectangle<int>(sa.getX(), sa.getY() + 13, sa.getWidth(), 14), juce::Justification::centred, false);
 }
 
 void Panel::refresh()
@@ -1332,6 +1625,7 @@ void Panel::refresh()
     tape.refresh(processor.tapeDying.load());
     build.setProgress(processor.buildProgress.load());
     meter.setLevel(processor.outputPeak.load());
+    doomPad.refresh(processor.outputPeak.load());
     if (slow)
     {
         controls->refresh();
@@ -1497,7 +1791,8 @@ void Panel::mouseDown(const juce::MouseEvent& e)
         for (auto& [control, id] : learnables)
             if (control == c)
             {
-                showMidiMenu(*control, id);
+                if (c == &doomPad) showDoomMenu();
+                else               showMidiMenu(*control, id);
                 return;
             }
 }
@@ -1510,6 +1805,35 @@ juce::Component* Panel::findLearnable(const juce::String& id) const
         if (pid == id)
             return control;
     return nullptr;
+}
+
+// The doom pad is two controls in one.
+void Panel::showDoomMenu()
+{
+    auto& learn = processor.midiLearn;
+    static const juce::String ids[2] { "chaos", "doom" }, names[2] { "CHAOS (left - right)", "DOOM (up - down)" };
+    juce::PopupMenu menu;
+    for (int i = 0; i < 2; ++i)
+    {
+        const int cc = learn.getCCFor(ids[i]);
+        menu.addSectionHeader(names[i] + (cc >= 0 ? "  -  MIDI CC " + juce::String(cc) : juce::String()));
+        if (learn.getLearningParam() == ids[i])
+            menu.addItem(1, "Cancel MIDI Learn");
+        else
+            menu.addItem(2 + i, cc >= 0 ? "Re-learn MIDI" : "MIDI Learn");
+        menu.addItem(4 + i, "Clear MIDI", cc >= 0);
+    }
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&doomPad),
+        [safe = juce::Component::SafePointer<Panel>(this)](int result)
+        {
+            if (safe == nullptr || result == 0)
+                return;
+            auto& ml = safe->processor.midiLearn;
+            if (result == 1)     ml.cancelLearning();
+            else if (result < 4) ml.startLearning(ids[result - 2]);
+            else                 { ml.clear(ids[result - 4]); ml.saveAsDefault(); }
+            safe->updateMidiHighlight();
+        });
 }
 
 void Panel::showMidiMenu(juce::Component& control, const juce::String& paramID)

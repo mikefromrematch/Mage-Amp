@@ -10,7 +10,8 @@
 namespace mage::omen
 {
 enum Lock { lockMacro = 0, lockDrive = numMacros, lockFilter, lockSpace, lockWidth, lockLevel, lockSub, lockSubLength,
-            lockArpSynth, lockArpPattern, lockArpChord, lockArpRate, numLocks };
+            lockArpSynth, lockArpPattern, lockArpChord, lockArpRate,
+            lockRing, lockRingTone, lockReson, lockResonTune, lockShift, lockCrush, lockWobble, lockWobbleRate, lockWobbleTarget, numLocks };
 enum class Strength { subtle, bold, wild };
 inline bool isLocked(uint32_t locks, int which) { return (locks >> which & 1u) != 0; }
 
@@ -81,8 +82,42 @@ inline PadSettings conjure(const PadSettings& now, Strength strength, uint32_t l
             out.arpChord = change(lockArpChord, now.arpChord, a.arpChord, numChords);
     }
 
+    // WARP: SUBTLE only moves what's already on. BOLD can pick some up from its relatives, and WILD makes up its own.
+    const auto warp = [&](int lock, float& v, float va, float vb, double limit, double chance)
+    {
+        if (isLocked(locks, lock)) return;
+        const double roll = rng.uni(), fresh = rng.range(0.15, limit);
+        if (strength != Strength::subtle || v != 0.0f)
+            v = (float)tidy(breed(lock, v, va, vb, 0.0, 1.0));
+        if (now.ring + now.reson + now.crush + now.wobble <= 0.0f && va <= 0.0f && vb <= 0.0f && strength != Strength::wild)
+            v = 0.0f;                                        // jitter alone doesn't switch anything on
+        else if (strength == Strength::wild)
+            v = roll < chance ? (float)fresh : std::max(va, vb) > 0.0f ? v : 0.0f;
+    };
+    warp(lockRing, out.ring, a.ring, b.ring, 0.6, 0.12);
+    warp(lockReson, out.reson, a.reson, b.reson, 0.8, 0.22);
+    warp(lockCrush, out.crush, a.crush, b.crush, 0.6, 0.15);
+    warp(lockWobble, out.wobble, a.wobble, b.wobble, 0.7, 0.25);
+    const auto newlyOn = [](float before, float after) { return before <= 0.0f && after > 0.0f; };
+    if (!isLocked(locks, lockRingTone) && (newlyOn(now.ring, out.ring) || strength != Strength::subtle))
+        out.ringTone = (float)breed(lockRingTone, now.ringTone, a.ringTone, rng.uni(), 0.0, 1.0);
+    if (!isLocked(locks, lockResonTune) && (newlyOn(now.reson, out.reson) || strength == Strength::wild))
+    {
+        static constexpr int inKey[] = { -12, 0, 7, 12, 19, 24 };
+        out.resonTune = inKey[(int)(rng.uni() * 6.0) % 6];
+    }
+    // A frequency shift puts a sound out of tune, so it's only ever passed on.
+    if (!isLocked(locks, lockShift) && strength != Strength::subtle && a.shift != 0.0f) out.shift = a.shift;
+    if (newlyOn(now.wobble, out.wobble) || strength != Strength::subtle)
+    {
+        out.wobbleRate = change(lockWobbleRate, now.wobbleRate, 2 + (int)(rng.uni() * 5.0) % 5, numWobbleRates);
+        // Pitch only wobbles if it already did, or on purpose.
+        if (!isLocked(locks, lockWobbleTarget) && strength == Strength::wild)
+            out.wobbleTarget = rng.uni() < 0.6 ? WobbleTarget::filter : WobbleTarget::volume;
+    }
+
     // There has to be something to hear: bring up the strongest unlocked ingredient.
-    const int ingredients = now.type == Type::impact ? 3 : now.type == Type::atmosphere ? 4 : 0;
+    const int ingredients = now.type == Type::impact ? 3 : now.type == Type::atmosphere || now.type == Type::machine ? 4 : 0;
     double total = 0.0;
     for (int m = 0; m < ingredients; ++m) total += out.macro[(size_t)m];
     if (ingredients > 0 && total < 0.8)
@@ -109,13 +144,14 @@ inline float matchedLevel(Settings s, int pad, const Transport& t, double sample
     else if (hasShape(p.type) && p.shape == Shape::die)    { peakTarget = -5.0; rmsTarget = -14.0; }
     p.levelDb = 0.0f;
     s.outputDb = -40.0f;                        // keeps clear of the ceiling
+    s.chaos = s.doom = 0.0f;                    // the sound itself, wherever the doom pad is
     Engine e;
     constexpr int block = 512;
     e.prepare(sampleRate, block);
     e.trigger(pad, 1.0, s, t, true);
     // A drop or an impact is loudest early; a steady drone needn't be heard to the end.
     const double length = lengthInBeats(p.length, t.beatsPerBar) * 60.0 / t.bpm;
-    const double seconds = isHit(p) ? 2.0 : holdsOn(p) ? std::min(length, 12.0) : std::min(length, 60.0) + 0.5;
+    const double seconds = p.type == Type::braam ? std::min(length, 8.0) + 0.5 : isHit(p) ? 2.0 : holdsOn(p) ? std::min(length, 12.0) : std::min(length, 60.0) + 0.5;
     float l[block], r[block];
     double peak = 0.0, loudest = 0.0, window[8] {};
     const int perSlot = std::max(1, (int)(0.05 * sampleRate));

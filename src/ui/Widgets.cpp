@@ -438,10 +438,12 @@ void MageLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int w, i
     track.addCentredArc(c.x, c.y, arcR * 0.93f, arcR * 0.93f, 0.0f, start, end, true);
     g.setColour(t.track);
     g.strokePath(track, juce::PathStrokeType(arcW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    if (pos > 0.001f)
+    // Controls that go both ways fill from the middle.
+    const bool fromMiddle = slider.getProperties().contains("fromMiddle");
+    if (fromMiddle ? std::abs(pos - 0.5f) > 0.001f : pos > 0.001f)
     {
         juce::Path arc;
-        arc.addCentredArc(c.x, c.y, arcR * 0.93f, arcR * 0.93f, 0.0f, start, angle, true);
+        arc.addCentredArc(c.x, c.y, arcR * 0.93f, arcR * 0.93f, 0.0f, fromMiddle ? (start + end) * 0.5f : start, angle, true);
         juce::ColourGradient glow(arcFrom, c.x - R, c.y, arcTo, c.x + R, c.y, false);
         juce::ColourGradient halo(arcFrom.withAlpha(0.22f), c.x - R, c.y, arcTo.withAlpha(0.22f), c.x + R, c.y, false);
         g.setGradientFill(halo);
@@ -712,6 +714,14 @@ void ChoicePills::paint(juce::Graphics& g)
     useThemeOf(*this);
     const int n = juce::jmax(1, labels.size());
     const float gap = 6.0f, w = ((float)getWidth() - gap * (float)(n - 1)) / (float)n, h = (float)getHeight();
+    const auto shrinkFor = [&](const juce::Font& f, const juce::String& s)
+    {
+        const float needs = juce::GlyphArrangement::getStringWidth(f, s), room = w - 5.0f;
+        return needs > room ? juce::jmax(0.7f, room / needs) : 1.0f;
+    };
+    const auto full = font(juce::jmin(12.0f, h * 0.46f), true, 0.1f);
+    float all = 1.0f;
+    for (const auto& s : labels) all = juce::jmin(all, shrinkFor(full, s));
     for (int i = 0; i < n; ++i)
     {
         const auto r = juce::Rectangle<float>((float)i * (w + gap), 0.0f, w, h).reduced(0.5f);
@@ -722,10 +732,10 @@ void ChoicePills::paint(juce::Graphics& g)
         g.drawRoundedRectangle(r, h * 0.5f, 1.2f);
         g.setColour(selected ? accent : colours::muted);
         // Smaller only if the word wouldn't fit its pill.
-        auto f = font(juce::jmin(12.0f, h * 0.46f), true, 0.1f);
-        if (const float needs = juce::GlyphArrangement::getStringWidth(f, labels[i]), room = r.getWidth() - 4.0f; needs > room)
-            f = f.withHeight(f.getHeight() * juce::jmax(0.7f, room / needs));
-        g.setFont(f);
+        if (const float k = sameSize ? all : shrinkFor(full, labels[i]); k < 1.0f)
+            g.setFont(full.withHeight(full.getHeight() * k));
+        else
+            g.setFont(full);
         g.drawText(labels[i], r, juce::Justification::centred, false);
     }
 }

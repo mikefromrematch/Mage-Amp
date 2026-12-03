@@ -41,6 +41,14 @@ inline const std::vector<Mood>& moods()
         { 0.28f, 18000.0f, 0.45f, 0.62f, 0.50f, { { { "Event Horizon", "Ascension", "White Gale", "Panic Circuit" },
             { "World Ender", "Collapse", "Colossus", "Scrapyard" }, { "Deepest Hell", "Leviathan Dive", "Trapdoor", "Breakdown Bomb" },
             { "Dread", "Beneath the Ice", "Crypt Drone", "Swarm" } } } },
+        // Blockbuster
+        { 0.30f, 20000.0f, 0.50f, 0.66f, 0.48f, { { { "Red Alert", "Event Horizon", "Ascension", "Siren Call" },
+            { "Doom Herald", "Fallen Titan", "March of Iron", "Sun Eater" }, { "Deepest Hell", "Abyss", "Wormquake", "Pure Sub" },
+            { "Dread", "Air Raid", "Drowned Radio", "Choir of Ash" } } } },
+        // Foundry
+        { 0.40f, 16000.0f, 0.28f, 0.36f, 0.52f, { { { "Assembly Line", "Spin Up", "Serrated", "Dead Channel" },
+            { "Steel Trap", "Press Plate", "Jackboot", "Tin Cathedral" }, { "Breakdown Bomb", "Wormquake", "Signal Lost", "Trapdoor" },
+            { "Factory Floor", "Rust Choir", "Idle Engine", "Machine Hum" } } } },
     };
     return list;
 }
@@ -138,6 +146,15 @@ inline Prophecy prophesy(const Settings& now, Strength strength, uint32_t kept, 
             if (isLocked(locks, lockArpPattern)) p.arpPattern = was.arpPattern;
             if (isLocked(locks, lockArpChord))   p.arpChord = was.arpChord;
             if (isLocked(locks, lockArpRate))    p.arpRate = was.arpRate;
+            if (isLocked(locks, lockRing))         p.ring = was.ring;
+            if (isLocked(locks, lockRingTone))     p.ringTone = was.ringTone;
+            if (isLocked(locks, lockReson))        p.reson = was.reson;
+            if (isLocked(locks, lockResonTune))    p.resonTune = was.resonTune;
+            if (isLocked(locks, lockShift))        p.shift = was.shift;
+            if (isLocked(locks, lockCrush))        p.crush = was.crush;
+            if (isLocked(locks, lockWobble))       p.wobble = was.wobble;
+            if (isLocked(locks, lockWobbleRate))   p.wobbleRate = was.wobbleRate;
+            if (isLocked(locks, lockWobbleTarget)) p.wobbleTarget = was.wobbleTarget;
         }
         p = conjure(p, strength == Strength::wild ? Strength::bold : Strength::subtle, locks, rng);
 

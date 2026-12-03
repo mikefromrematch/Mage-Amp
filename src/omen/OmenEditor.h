@@ -7,7 +7,7 @@
 namespace omenui
 {
 juce::Colour typeColour(mage::omen::Type);
-// The little picture of each type: a rising wedge, a fall, a burst, waves, climbing steps, teeth.
+// The little picture of each type: a rising wedge, a fall, a burst, waves, climbing steps, teeth, a horn, a cog.
 void drawTypeGlyph(juce::Graphics&, mage::omen::Type, juce::Rectangle<float>, juce::Colour);
 
 // A pad: click to play it and show its controls.
@@ -128,6 +128,26 @@ private:
     bool active = false;
 };
 
+// One square that moves many knobs at once: right is CHAOS, up is DOOM, bottom left is untouched.
+class DoomPad final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit DoomPad(juce::AudioProcessorValueTreeState&);
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override  { repaint(); }
+    void refresh(float loudness);                               // moves the picture
+private:
+    juce::Rectangle<float> field() const { return getLocalBounds().toFloat().reduced(9.0f); }
+    void moveTo(juce::Point<float>);
+    float chaos = 0.0f, doom = 0.0f, time = 0.0f, glow = 0.0f;
+    bool dragging = false;
+    juce::ParameterAttachment chaosAttachment, doomAttachment;
+};
+
 // Shows the audio a pad has swallowed. Drop a file on it, or click to choose one.
 class SwallowTile final : public juce::Component, public juce::SettableTooltipClient
 {
@@ -184,11 +204,28 @@ public:
     void showPopup() override { if (onAboutToShow) onAboutToShow(); juce::ComboBox::showPopup(); }
 };
 
+// Turns the pad's knobs over: the sound itself, or WARP. A light shows when WARP is doing something.
+class PageTabs final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    PageTabs();
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void show(int newPage, bool newLit) { if (newPage != page || newLit != lit) { page = newPage; lit = newLit; repaint(); } }
+    void setAccent(juce::Colour c) { accent = c; repaint(); }
+    std::function<void(int)> onChange;
+private:
+    int page = 0;
+    bool lit = false;
+    juce::Colour accent;
+};
+
 // Everything belonging to one pad. Rebuilt when another pad is selected.
 class PadControls final : public juce::Component
 {
 public:
     PadControls(OmenAudioProcessor&, int pad);
+    void paint(juce::Graphics&) override;
     void resized() override;
     void refresh();
     std::vector<std::pair<juce::Component*, juce::String>> learnables();
@@ -211,6 +248,13 @@ private:
     mage::ui::Stepper tune, variation;
     std::array<std::unique_ptr<mage::ui::Knob>, mage::omen::numMacros> macros;
     mage::ui::Knob drive, filter, space, width, level, sub, subLength;
+    PageTabs tabs;
+    bool warpPage = false;
+    void showPage(bool warp);
+    mage::ui::Knob ring, ringTone, reson, resonTune, shift, crush, wobble;
+    juce::ComboBox wobbleRate;
+    mage::ui::ChoicePills wobbleTarget;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> wobbleRateAttachment;
     std::array<LockButton, mage::omen::numLocks> locks;
     std::array<juce::ComboBox, 4> arpBoxes;      // synth, pattern, chord, rate
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> arpAttachments;
@@ -269,6 +313,7 @@ private:
     void collectLearnables();
     void placeWave();
     void showMidiMenu(juce::Component&, const juce::String& paramID);
+    void showDoomMenu();
     void updateMidiHighlight();
     juce::Component* findLearnable(const juce::String& id) const;
     juce::Rectangle<int> boundsInPanel(const juce::Component&) const;
@@ -276,7 +321,8 @@ private:
     juce::Rectangle<int> padArea() const     { return { 24, 104, 384, 520 }; }
     juce::Rectangle<int> controlArea() const { return { 424, 104, 732, 520 }; }
     juce::Rectangle<int> buildArea() const   { return { 24, 640, 732, 186 }; }
-    juce::Rectangle<int> spaceArea() const   { return { 772, 640, 384, 186 }; }
+    juce::Rectangle<int> doomArea() const    { return { 772, 640, 196, 186 }; }
+    juce::Rectangle<int> spaceArea() const   { return { 984, 640, 172, 186 }; }
 
     OmenAudioProcessor& processor;
     bool standalone;
@@ -290,6 +336,7 @@ private:
     BuildButton build;
     ProphecyButton prophecy;
     TapeButton tape;
+    DoomPad doomPad;
     juce::TextButton stop { "STOP" };
     juce::ComboBox buildPad, stutter, tapeBuild, silence, tapeLength;
     std::array<std::unique_ptr<LockButton>, mage::omen::numRoles> keep;
