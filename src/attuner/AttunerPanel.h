@@ -11,6 +11,7 @@ namespace attunerui
 juce::Colour noteColour(const mage::attuner::Reading&);
 void drawLeds(juce::Graphics&, juce::Rectangle<float> area, const mage::attuner::Reading&, float diamond,
               float offAlpha);
+int litLed(const mage::attuner::Reading&);              // 0 to 20, the middle one is in tune. -100: none
 juce::String centsText(const mage::attuner::Reading&);
 juce::String hzText(const mage::attuner::Reading&);
 juce::String statusText(const mage::attuner::Reading&);
@@ -22,10 +23,12 @@ public:
     explicit StringRow(mage::attuner::Engine&);
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
-    std::function<void()> onChange;
+    void update();                                          // redraws if something about the strings changed
 private:
     juce::Rectangle<float> buttonArea(int index, int count) const;
     mage::attuner::Engine& engine;
+    int shownTuning = -1, shownLock = -1, shownString = -1;
+    bool shownIn = false;
 };
 
 // The reference-pitch stepper: [-] 440 Hz [+]
@@ -61,7 +64,12 @@ public:
     juce::TextButton audioButton { "AUDIO INPUT" };
 
 private:
-    void paintDial(juce::Graphics&, juce::Rectangle<float> area);
+    void paintBackdrop(juce::Graphics&, bool inTune);       // everything that doesn't move
+    void paintDial(juce::Graphics&) const;
+    void paintNeedle(juce::Graphics&) const;
+    juce::Rectangle<int> needleArea() const;
+    juce::Image backdrops[2];                               // the logo lights up when a string is in tune
+    bool chromatic = false;
 
     mage::attuner::Engine& engine;
     const Mode mode;
@@ -72,6 +80,7 @@ private:
     A4Stepper a4;
     mage::ui::LedToggle mute;
     float needle = 0.0f;   // displayed needle position in cents (eased)
+    float drawnNeedle = 0.0f;
     mage::attuner::Reading shown;
 };
 } // namespace attunerui

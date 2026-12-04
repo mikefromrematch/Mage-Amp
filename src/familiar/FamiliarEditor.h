@@ -123,4 +123,5 @@ private:
     FamiliarAudioProcessor& familiar;
     mage::ui::MageLookAndFeel lookAndFeel;
     familiarui::Panel panel;
+    juce::TooltipWindow tooltips { this, 600 };
 };

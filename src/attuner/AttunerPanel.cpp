@@ -9,6 +9,7 @@ namespace attunerui
 namespace
 {
     const juce::Colour edge { 0xff40536a };
+    const juce::Rectangle<float> readout { 14.0f, 82.0f, 392.0f, 392.0f };
 
     juce::String dash() { return juce::String::fromUTF8("\xe2\x80\x94"); }   // em dash
     juce::String minus() { return juce::String::fromUTF8("\xe2\x88\x92"); }  // minus sign
@@ -19,6 +20,15 @@ namespace
         p.addRectangle(-side * 0.5f, -side * 0.5f, side, side);
         p.applyTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi * 0.25f).translated(c));
         return p;
+    }
+
+    // The dial is laid out on a 300 x 170 grid; the pivot sits at (150, 158). `cents` runs from -50 to 50, with room at the ends.
+    const juce::Rectangle<float> dialArea { 45.0f, 196.0f, 330.0f, 187.0f };
+    constexpr float dialScale = 330.0f / 300.0f;
+    juce::Point<float> onDial(float cents, float radius)
+    {
+        const float a = juce::degreesToRadians(cents * 1.2f);
+        return { dialArea.getX() + (150.0f + radius * std::sin(a)) * dialScale, dialArea.getY() + (158.0f - radius * std::cos(a)) * dialScale };
     }
 }
 
@@ -54,12 +64,16 @@ juce::String statusText(const Reading& r)
     return flat ? juce::String::fromUTF8("Flat \xe2\x80\x94 tune up \xe2\x86\x91") : juce::String::fromUTF8("Sharp \xe2\x80\x94 tune down \xe2\x86\x93");
 }
 
+int litLed(const Reading& r)
+{
+    return r.state == Reading::State::idle ? -100 : juce::roundToInt(juce::jlimit(-50.0f, 50.0f, r.cents) / 5.0f) + 10;
+}
+
 void drawLeds(juce::Graphics& g, juce::Rectangle<float> area, const Reading& r, float side, float offAlpha)
 {
     const float cell = area.getWidth() / 21.0f;
-    const bool live = r.state != Reading::State::idle;
     const bool inTune = r.state == Reading::State::in;
-    const int idx = live ? juce::roundToInt(juce::jlimit(-50.0f, 50.0f, r.cents) / 5.0f) + 10 : -100;
+    const int idx = litLed(r);
     for (int i = 0; i < 21; ++i)
     {
         const juce::Point<float> c { area.getX() + cell * ((float)i + 0.5f), area.getCentreY() };
@@ -98,6 +112,19 @@ juce::Rectangle<float> StringRow::buttonArea(int index, int count) const
     const float total = (float)count * d + (float)(count - 1) * gap;
     const float x0 = ((float)getWidth() - total) * 0.5f;
     return { x0 + (float)index * (d + gap), ((float)getHeight() - d) * 0.5f, d, d };
+}
+
+void StringRow::update()
+{
+    const auto& r = engine.reading();
+    const bool in = r.state == Reading::State::in;
+    if (engine.getTuning() == shownTuning && engine.getLock() == shownLock && r.string == shownString && in == shownIn)
+        return;
+    shownTuning = engine.getTuning();
+    shownLock = engine.getLock();
+    shownString = r.string;
+    shownIn = in;
+    repaint();
 }
 
 void StringRow::paint(juce::Graphics& g)
@@ -154,9 +181,7 @@ void StringRow::mouseDown(const juce::MouseEvent& e)
         if (buttonArea(i, (int)notes.size()).contains(e.position))
         {
             engine.toggleLock(notes[(size_t)i]);
-            repaint();
-            if (onChange)
-                onChange();
+            update();
             return;
         }
 }
@@ -209,7 +234,8 @@ Panel::Panel(juce::AudioProcessorValueTreeState& s, mage::attuner::Engine& e, Mo
     addAndMakeVisible(tuning);
     addAndMakeVisible(strings);
     addAndMakeVisible(a4);
-    strings.onChange = [this] { repaint(); };
+    chromatic = engine.strings().empty();
+    strings.setVisible(!chromatic);
 
     if (standalone)
     {
@@ -238,14 +264,43 @@ void Panel::resized()
 
 void Panel::refresh()
 {
+    const auto before = shown;
     shown = engine.reading();
     const float target = shown.state == Reading::State::idle ? needle : juce::jlimit(-50.0f, 50.0f, shown.cents);
     needle += (target - needle) * 0.65f;
-    strings.repaint();
-    repaint();
+
+    // Only ask for what looks different from last time.
+    strings.update();
+    if (const bool c = engine.strings().empty(); c != chromatic)
+    {
+        chromatic = c;
+        strings.setVisible(!chromatic);
+        for (auto& b : backdrops) b = {};
+        repaint();
+        return;
+    }
+    const bool state = shown.state != before.state, wasIn = before.state == Reading::State::in, in = shown.state == Reading::State::in;
+    if (in != wasIn)
+        repaint(20, 16, 52, 52);                            // the logo
+    if (state || shown.target != before.target)
+        repaint(14, 84, 392, 112);                          // the note
+    if (in != wasIn || std::abs(needle - drawnNeedle) > 0.03f)
+    {
+        repaint(needleArea());
+        drawnNeedle = needle;
+        repaint(needleArea());
+    }
+    if (state || litLed(shown) != litLed(before))
+        repaint(26, 384, 368, 32);
+    if (state || centsText(shown) != centsText(before))
+        repaint(30, 414, 174, 24);
+    if (state || hzText(shown) != hzText(before))
+        repaint(216, 414, 174, 24);
+    if (state || statusText(shown) != statusText(before))
+        repaint(24, 438, 372, 28);
 }
 
-void Panel::paint(juce::Graphics& g)
+void Panel::paintBackdrop(juce::Graphics& g, bool inTune)
 {
     useTheme(getTheme());
     const auto& t = getTheme();
@@ -261,7 +316,7 @@ void Panel::paint(juce::Graphics& g)
     g.setColour(t.headerLine);
     g.drawRoundedRectangle(header.reduced(0.5f), 12.0f, 1.0f);
     const juce::Rectangle<float> markArea { 24.0f, 20.0f, 44.0f, 44.0f };
-    if (shown.state == Reading::State::in)
+    if (inTune)
     {
         // The fork lights up cyan when a string is in tune.
         Theme lit = t;
@@ -283,7 +338,7 @@ void Panel::paint(juce::Graphics& g)
                juce::Justification::centredLeft, false);
 
     // ---- Readout ----
-    const juce::Rectangle<float> screen { 14.0f, 82.0f, 392.0f, 392.0f };
+    const auto& screen = readout;
     g.setColour(t.screen);
     g.fillRoundedRectangle(screen, 14.0f);
     {
@@ -298,6 +353,31 @@ void Panel::paint(juce::Graphics& g)
     }
     g.setColour(cyan.withAlpha(0.22f));
     g.drawRoundedRectangle(screen.reduced(0.5f), 14.0f, 1.0f);
+
+    paintDial(g);
+
+    // ---- Strings / hint ----
+    g.setColour(muted);
+    g.setFont(font(12.5f, false));
+    g.drawText(chromatic ? juce::String("Chromatic: shows whatever note you play.")
+                         : juce::String("Auto-detects the nearest string. Tap a string to lock to it."),
+               juce::Rectangle<float>(14.0f, chromatic ? 500.0f : 544.0f, 392.0f, 18.0f), juce::Justification::centred, false);
+
+    // ---- Control labels ----
+    g.setColour(muted);
+    g.setFont(font(11.0f, true, 0.14f));
+    g.drawText("TUNING", juce::Rectangle<float>(16.0f, 576.0f, 200.0f, 16.0f), juce::Justification::centredLeft, false);
+    g.drawText("REFERENCE A4", juce::Rectangle<float>(16.0f, 646.0f, 186.0f, 16.0f), juce::Justification::centredLeft, false);
+    g.drawText(standalone ? "INPUT" : mode == Mode::amp ? "WHILE TUNING" : "OUTPUT", juce::Rectangle<float>(222.0f, 646.0f, 186.0f, 16.0f),
+               juce::Justification::centredLeft, false);
+}
+
+void Panel::paint(juce::Graphics& g)
+{
+    useTheme(getTheme());
+    const auto& screen = readout;
+    const bool lit = shown.state == Reading::State::in;
+    drawCached(g, backdrops[lit ? 1 : 0], getLocalBounds(), [&](juce::Graphics& c) { paintBackdrop(c, lit); });
 
     // Note name + octave.
     {
@@ -322,7 +402,7 @@ void Panel::paint(juce::Graphics& g)
         g.drawText(oct, juce::Rectangle<float>(x + nw + 4.0f, 150.0f, ow + 4.0f, 34.0f), juce::Justification::centredLeft, false);
     }
 
-    paintDial(g, { 45.0f, 196.0f, 330.0f, 187.0f });
+    paintNeedle(g);
     drawLeds(g, { 30.0f, 390.0f, 360.0f, 20.0f }, shown, 9.0f, 0.16f);
 
     const float numsAlpha = shown.state == Reading::State::idle ? 0.35f : 1.0f;
@@ -333,35 +413,13 @@ void Panel::paint(juce::Graphics& g)
     g.setColour(shown.state == Reading::State::in ? cyan : ivory);
     g.setFont(font(16.0f, false));
     g.drawText(statusText(shown), juce::Rectangle<float>(24.0f, 440.0f, 372.0f, 24.0f), juce::Justification::centred, false);
-
-    // ---- Strings / hint ----
-    const bool chromatic = engine.strings().empty();
-    strings.setVisible(!chromatic);
-    g.setColour(muted);
-    g.setFont(font(12.5f, false));
-    g.drawText(chromatic ? juce::String("Chromatic: shows whatever note you play.")
-                         : juce::String("Auto-detects the nearest string. Tap a string to lock to it."),
-               juce::Rectangle<float>(14.0f, chromatic ? 500.0f : 544.0f, 392.0f, 18.0f), juce::Justification::centred, false);
-
-    // ---- Control labels ----
-    g.setColour(muted);
-    g.setFont(font(11.0f, true, 0.14f));
-    g.drawText("TUNING", juce::Rectangle<float>(16.0f, 576.0f, 200.0f, 16.0f), juce::Justification::centredLeft, false);
-    g.drawText("REFERENCE A4", juce::Rectangle<float>(16.0f, 646.0f, 186.0f, 16.0f), juce::Justification::centredLeft, false);
-    g.drawText(standalone ? "INPUT" : mode == Mode::amp ? "WHILE TUNING" : "OUTPUT", juce::Rectangle<float>(222.0f, 646.0f, 186.0f, 16.0f),
-               juce::Justification::centredLeft, false);
 }
 
-void Panel::paintDial(juce::Graphics& g, juce::Rectangle<float> area)
+void Panel::paintDial(juce::Graphics& g) const
 {
-    // Laid out on the original 300 x 170 dial grid; the pivot sits at (150, 158).
-    const float s = area.getWidth() / 300.0f;
-    const auto pt = [&](float c, float r)
-    {
-        const float a = juce::degreesToRadians(c * 1.2f);
-        return juce::Point<float> { area.getX() + (150.0f + r * std::sin(a)) * s, area.getY() + (158.0f - r * std::cos(a)) * s };
-    };
-    const juce::Point<float> pivot = pt(0.0f, 0.0f);
+    constexpr float s = dialScale;
+    const auto pt = onDial;
+    const auto pivot = onDial(0.0f, 0.0f);
     const auto arc = [&](float r, float c0, float c1)
     {
         juce::Path p;
@@ -410,10 +468,18 @@ void Panel::paintDial(juce::Graphics& g, juce::Rectangle<float> area)
     g.strokePath(zone, juce::PathStrokeType(13.0f * s));
     g.setColour(cyan.withAlpha(0.45f));
     g.strokePath(zone, juce::PathStrokeType(7.0f * s));
+}
 
-    // Needle.
+juce::Rectangle<int> Panel::needleArea() const
+{
+    return juce::Rectangle<float>(onDial(0.0f, 0.0f), onDial(drawnNeedle, 122.0f)).expanded(9.0f * dialScale).getSmallestIntegerContainer();
+}
+
+void Panel::paintNeedle(juce::Graphics& g) const
+{
+    constexpr float s = dialScale;
     const bool in = shown.state == Reading::State::in;
-    const auto tip = pt(needle, 122.0f);
+    const auto pivot = onDial(0.0f, 0.0f), tip = onDial(drawnNeedle, 122.0f);
     const juce::Line<float> line { pivot, tip };
     g.setColour((in ? cyan : pink).withAlpha(0.25f));
     g.drawLine(line, 8.0f * s);

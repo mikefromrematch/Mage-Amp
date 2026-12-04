@@ -21,5 +21,6 @@ private:
     AttunerAudioProcessor& processor;
     mage::ui::MageLookAndFeel lookAndFeel;
     attunerui::Panel panel;
+    juce::TooltipWindow tooltips { this, 600 };
     std::unique_ptr<DesktopController> desktop;   // standalone only
 };

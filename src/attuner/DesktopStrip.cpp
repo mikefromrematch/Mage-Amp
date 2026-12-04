@@ -41,9 +41,9 @@ DesktopStrip::DesktopStrip(AttunerAudioProcessor& p, DesktopController& c) : pro
         processor.state.state.setProperty("glass", glass.getValue(), nullptr);
         repaint();
     };
-    throughButton.setTooltip("Clicks pass through to the apps underneath (Option+Shift+Cmd+C)");
+    throughButton.setTooltip("Clicks pass through to the apps underneath\n(Option+Shift+Cmd+C)");
     throughButton.onClick = [this] { controller.setClickThrough(!controller.isClickThrough()); };
-    backButton.setTooltip("Back to the full tuner window (Option+Shift+Cmd+T)");
+    backButton.setTooltip("Back to the full tuner window\n(Option+Shift+Cmd+T)");
     backButton.onClick = [this] { controller.setDesktop(false); };
     for (auto* b : { &throughButton, &backButton })
         b->setColour(juce::TextButton::textColourOffId, ivory);
@@ -137,9 +137,9 @@ bool DesktopStrip::isMouseOverThroughButton() const
 
 void DesktopStrip::refresh()
 {
-    shown = processor.engine.reading();
+    const auto before = std::exchange(shown, processor.engine.reading());
     const auto mouse = juce::Desktop::getMousePosition();
-    hover = getScreenBounds().contains(mouse);
+    const bool wasHover = std::exchange(hover, getScreenBounds().contains(mouse));
 
     // While click-through is on the window ignores the mouse, except right over the
     // "Turn off click-through" button so you can always get the strip back.
@@ -161,7 +161,11 @@ void DesktopStrip::refresh()
     for (auto* c : std::initializer_list<juce::Component*> { &glass, &throughButton, &backButton })
         c->setAlpha(alpha);
     toolsLit = lit;
-    repaint();
+    // The whole strip is see-through, so it's only redrawn when something on it looks different.
+    if (hover != wasHover || shown.state != before.state || shown.target != before.target
+        || attunerui::litLed(shown) != attunerui::litLed(before)
+        || attunerui::centsText(shown) != attunerui::centsText(before) || attunerui::hzText(shown) != attunerui::hzText(before))
+        repaint();
 }
 
 void DesktopStrip::paint(juce::Graphics& g)
