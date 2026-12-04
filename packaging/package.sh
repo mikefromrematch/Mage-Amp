@@ -33,7 +33,7 @@ add_bundle() {
   codesign --verify --deep --strict --verbose=2 "$target"
 }
 
-for NAME in "MAGE" "MAGE Spell" "MAGE Attuner" "MAGE Orb" "MAGE Omen" "MAGE Familiar"; do
+for NAME in "MAGE" "MAGE Spell" "MAGE Attuner" "MAGE Orb" "MAGE Omen" "MAGE Familiar" "MAGE Hex"; do
   add_bundle "$(find_bundle "$NAME.app")" "$OUT/$NAME.app"
   add_bundle "$(find_bundle "$NAME.vst3")" "$OUT/VST3/$NAME.vst3"
   add_bundle "$(find_bundle "$NAME.aaxplugin")" "$OUT/AAX/$NAME.aaxplugin"

@@ -1,8 +1,8 @@
-"""Paint the Orb, Attuner, Omen and Familiar symbols in the brush-ink style of the MAGE mark:
+"""Paint the Orb, Attuner, Omen, Familiar and Hex symbols in the brush-ink style of the MAGE mark:
 chunky strokes with clumped ends, dry-brush tails, drip streaks and splatter.
 
 usage: python brush_symbols.py <repo root>     (needs numpy and Pillow)
-writes assets/brand/orb_brush_light.png, attuner_brush_light.png, omen_brush_light.png and familiar_brush_light.png
+writes assets/brand/orb_brush_light.png, attuner_brush_light.png, omen_brush_light.png, familiar_brush_light.png and hex_brush_light.png
 (light ink on transparent, like spell_sigil_light.png), used by make_app_icons.py.
 """
 import sys
@@ -299,6 +299,57 @@ def familiar(path, pupils=True):
     return k.finish(path)
 
 
+def hexagon(k, cx, cy, R, w):
+    """Each side is its own stroke and runs a little past the corner."""
+    v = [(cx + R * np.sin(a), cy - R * np.cos(a)) for a in np.radians(np.arange(0, 361, 60))]
+    strokes = []
+    for i in range(6):
+        p, q = np.array(v[i]), np.array(v[i + 1])
+        d = (q - p) / np.linalg.norm(q - p)
+        middle = (p + q) / 2 + k.rng.normal(0, 7, 2)
+        s = k.stroke([p - d * 10, middle, q + d * 22], w * 1.12, w * 0.86, jitter=3.5, wobble=.1)
+        strokes.append(s)
+        if i in (0, 2, 5):
+            k.dry_tail(s[-1], d, w * .7, 120 if i else 170, hairs=14, spread=.07)
+    return v, np.concatenate(strokes)
+
+
+def hex_sigil(path):
+    """A hexagon with four uneven steps scratched into it."""
+    k = Ink(66)
+    cx, cy, R = 1000, 860, 640
+    v, near = hexagon(k, cx, cy, R, 56)
+    k.clump(v[0], 76)
+    k.clump(v[4], 66)
+    for x, top, bottom, w in ((-250, -40, 250, 40), (-85, -270, 290, 46), (85, -110, 270, 40), (250, 30, 235, 36)):
+        s = k.stroke([(cx + x + 14, cy + top), (cx + x - 4, cy + (top + bottom) / 2), (cx + x, cy + bottom)], w, w * .75, jitter=3.5)
+        k.dry_tail(s[0], s[0] - s[9], w * .7, 90, hairs=12, spread=.07)
+    k.drips(cx - 110, cx - 60, cy + 270, 3, 300)
+    k.drips(cx - 400, cx - 230, cy + 420, 6, 420)
+    k.drips(cx + 180, cx + 400, cy + 420, 6, 400)
+    k.drips(cx - 30, cx + 40, cy + 640, 4, 300)
+    k.splatter((cx, cy), 880, 820, 1250, near=near)
+    return k.finish(path)
+
+
+def hex_frame(path):
+    """An empty hexagon. The plugin's window draws its rings inside, so it has to know where the hexagon is
+    in the picture: centre (0.48704, 0.47518) and corner radius 0.38610 of the width (HexEditor.h)."""
+    k = Ink(31)
+    cx, cy, R = 1000, 860, 700
+    _, near = hexagon(k, cx, cy, R, 30)
+    k.clump((cx, cy - R), 46)
+    k.clump((cx - R * np.sin(np.radians(60)), cy + R / 2), 38)
+    k.drips(cx - 480, cx - 200, cy + 470, 8, 380)
+    k.drips(cx + 200, cx + 500, cy + 450, 8, 380)
+    k.drips(cx - 30, cx + 30, cy + 700, 4, 260)
+    k.splatter((cx, cy), 900, 840, 700, near=near)
+    inside = [(cx + R * .93 * np.sin(a), cy - R * .93 * np.cos(a)) for a in np.radians(np.arange(0, 360, 60))]
+    for d in (k.d, k.f):
+        d.polygon(inside, fill=0)
+    return k.finish(path)
+
+
 def in_app_logo(light_png, out_dir, name, size=460):
     """The pair the plugins draw with (see drawLogo): white ink with alpha, which the
     UI tints with the theme gradient, and a soft glow of the same size."""
@@ -332,4 +383,8 @@ if __name__ == '__main__':
     in_app_logo(out / 'familiar_brush_light.png', root / 'assets', 'familiar_sigil')
     familiar(out / 'familiar_blank_light.png', pupils=False)
     in_app_logo(out / 'familiar_blank_light.png', root / 'assets', 'familiar_face', size=900)
+    hex_sigil(out / 'hex_brush_light.png')
+    in_app_logo(out / 'hex_brush_light.png', root / 'assets', 'hex_sigil')
+    hex_frame(out / 'hex_frame_light.png')
+    in_app_logo(out / 'hex_frame_light.png', root / 'assets', 'hex_frame', size=900)
     print('ok')

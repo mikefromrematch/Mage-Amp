@@ -31,9 +31,9 @@ jobs:
       - name: Build apps, VST3 and AAX plugins
         run: >-
           /opt/homebrew/bin/cmake --build build --config Release --parallel 2 --target
-          MAGE_Standalone MAGESpell_Standalone MAGEAttuner_Standalone MAGEOrb_Standalone MAGEOmen_Standalone MAGEFamiliar_Standalone
-          MAGE_VST3 MAGESpell_VST3 MAGEAttuner_VST3 MAGEOrb_VST3 MAGEOmen_VST3 MAGEFamiliar_VST3
-          MAGE_AAX MAGESpell_AAX MAGEAttuner_AAX MAGEOrb_AAX MAGEOmen_AAX MAGEFamiliar_AAX
+          MAGE_Standalone MAGESpell_Standalone MAGEAttuner_Standalone MAGEOrb_Standalone MAGEOmen_Standalone MAGEFamiliar_Standalone MAGEHex_Standalone
+          MAGE_VST3 MAGESpell_VST3 MAGEAttuner_VST3 MAGEOrb_VST3 MAGEOmen_VST3 MAGEFamiliar_VST3 MAGEHex_VST3
+          MAGE_AAX MAGESpell_AAX MAGEAttuner_AAX MAGEOrb_AAX MAGEOmen_AAX MAGEFamiliar_AAX MAGEHex_AAX
           sign_bundles
 
       - name: Package apps, plugins and installer

@@ -231,7 +231,7 @@ public:
 };
 
 // The brush mark and wordmark, tinted with the theme's gradient at paint time.
-enum class Logo { mark, wordmark, spellSigil, orbSigil, attunerSigil, omenSigil, familiarSigil, familiarFace };     // the face has no pupils
+enum class Logo { mark, wordmark, spellSigil, orbSigil, attunerSigil, omenSigil, familiarSigil, familiarFace, hexSigil, hexFrame };     // the face has no pupils
 void drawLogo(juce::Graphics&, Logo, juce::Rectangle<float> area);
 float logoAspect(Logo);
 

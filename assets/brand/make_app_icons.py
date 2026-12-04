@@ -98,7 +98,7 @@ icon(root / 'assets' / 'brand' / 'mage_wordmark_original.png', False,
 # MAGE Spell: the Spell sigil, in violet -> pink with a violet glow.
 icon(root / 'assets' / 'brand' / 'spell_sigil_light.png', True,
      ['#59ddff', '#b06bff', '#ff70d5'], True, 600, 560, 10, glow=(176, 107, 255)).save(out / 'spell_icon.png')
-# MAGE Orb, MAGE Attuner, MAGE Omen and MAGE Familiar: brush-ink symbols in the mark's style, painted by
+# MAGE Orb, MAGE Attuner, MAGE Omen, MAGE Familiar and MAGE Hex: brush-ink symbols in the mark's style, painted by
 # brush_symbols.py (run that first if you change them).
 icon(root / 'assets' / 'brand' / 'orb_brush_light.png', True,
      ['#59ddff', '#b06bff', '#ff70d5'], True, 640, 560, 10, glow=(176, 107, 255)).save(out / 'orb_icon.png')
@@ -108,4 +108,6 @@ icon(root / 'assets' / 'brand' / 'omen_brush_light.png', True,
      ['#59ddff', '#b06bff', '#ff70d5'], True, 660, 600, 6, glow=(255, 112, 213)).save(out / 'omen_icon.png')
 icon(root / 'assets' / 'brand' / 'familiar_brush_light.png', True,
      ['#59ddff', '#b06bff', '#ff70d5'], True, 640, 620, 14, glow=(255, 112, 213)).save(out / 'familiar_icon.png')
+icon(root / 'assets' / 'brand' / 'hex_brush_light.png', True,
+     ['#59ddff', '#b06bff', '#ff70d5'], True, 640, 620, 14, glow=(176, 107, 255)).save(out / 'hex_icon.png')
 print('ok')

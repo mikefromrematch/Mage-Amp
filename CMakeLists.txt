@@ -68,7 +68,9 @@ juce_add_binary_data(MageAssets SOURCES
     assets/attuner_sigil_ink.png assets/attuner_sigil_glow.png
     assets/omen_sigil_ink.png assets/omen_sigil_glow.png
     assets/familiar_sigil_ink.png assets/familiar_sigil_glow.png
-    assets/familiar_face_ink.png assets/familiar_face_glow.png)
+    assets/familiar_face_ink.png assets/familiar_face_glow.png
+    assets/hex_sigil_ink.png assets/hex_sigil_glow.png
+    assets/hex_frame_ink.png assets/hex_frame_glow.png)
 
 target_link_libraries(MAGE PRIVATE
     MageAssets
@@ -311,6 +313,52 @@ target_link_libraries(MAGEFamiliar PRIVATE
     juce::juce_recommended_warning_flags
 )
 
+# MAGE Hex: six rhythmic effects, each with its own step pattern.
+juce_add_plugin(MAGEHex
+    COMPANY_NAME "MAGE Audio"
+    PRODUCT_NAME "MAGE Hex"
+    ICON_BIG assets/brand/hex_icon.png
+    BUNDLE_ID "com.mageaudio.hex"
+    PLUGIN_MANUFACTURER_CODE MgAu
+    PLUGIN_CODE Mhex
+    FORMATS VST3 AAX Standalone
+    AAX_CATEGORY Modulation
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "MAGE Hex needs audio input access so you can play your guitar through it."
+)
+
+juce_generate_juce_header(MAGEHex)
+
+target_sources(MAGEHex PRIVATE
+    src/hex/HexProcessor.cpp
+    src/hex/HexEditor.cpp
+    src/PresetManager.cpp
+    src/MidiLearn.cpp
+    src/ui/Widgets.cpp
+)
+
+target_include_directories(MAGEHex PRIVATE src)
+
+target_compile_definitions(MAGEHex PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_COREGRAPHICS_RENDER_WITH_MULTIPLE_PAINT_CALLS=1    # the rings never stop moving: redraw only them
+)
+
+target_link_libraries(MAGEHex PRIVATE
+    MageAssets
+    juce::juce_audio_utils
+    juce::juce_dsp
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags
+    juce::juce_recommended_warning_flags
+)
+
 # JUCE ad-hoc signs each bundle and only then writes moduleinfo.json into the VST3
 # (and touches the standalone app's resources), so the bundles come out with a broken
 # signature that macOS and some DAWs reject. Re-sign each one as the very last
@@ -321,7 +369,8 @@ if(APPLE)
                      MAGEAttuner_VST3 MAGEAttuner_AAX MAGEAttuner_Standalone
                      MAGEOrb_VST3 MAGEOrb_AAX MAGEOrb_Standalone
                      MAGEOmen_VST3 MAGEOmen_AAX MAGEOmen_Standalone
-                     MAGEFamiliar_VST3 MAGEFamiliar_AAX MAGEFamiliar_Standalone)
+                     MAGEFamiliar_VST3 MAGEFamiliar_AAX MAGEFamiliar_Standalone
+                     MAGEHex_VST3 MAGEHex_AAX MAGEHex_Standalone)
     foreach(bundle_target IN LISTS MAGE_BUNDLES)
         add_custom_command(TARGET ${bundle_target} POST_BUILD
             COMMAND codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:${bundle_target}>"
