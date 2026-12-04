@@ -31,7 +31,7 @@ jobs:
       - name: Load the VST3 like a DAW does
         shell: bash
         run: |
-          "$(find build -name HostCheck.exe | head -1)" "$(find build -type d -name 'MAGE Omen.vst3' | head -1)" 36
+          "$(find build -name HostCheck.exe | head -1)" "$(find build -type d -path '*/Release/VST3/MAGE Omen.vst3' | head -1)" 36
 
       - name: Keep the window pictures
         if: always()
