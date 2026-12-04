@@ -1386,7 +1386,8 @@ Panel::Panel(OmenAudioProcessor& p, bool isStandalone)
             return;
         auto options = juce::MessageBoxOptions::makeOptionsOkCancel(juce::MessageBoxIconType::QuestionIcon,
             "Delete kit", "Delete \"" + name + "\"? This cannot be undone.", "Delete", "Cancel", this);
-        juce::AlertWindow::showAsync(options, [safe = juce::Component::SafePointer<Panel>(this), name](int result)
+        const juce::Component::SafePointer<Panel> safe(this);       // made out here, because Microsoft's compiler gets `this` wrong in the capture
+        juce::AlertWindow::showAsync(options, [safe, name](int result)
         {
             if (safe != nullptr && result == 1)
                 safe->processor.presets.deleteUserPreset(name);
