@@ -1940,11 +1940,12 @@ OmenEditor::OmenEditor(OmenAudioProcessor& p)
     lookAndFeel.applyTheme(arcaneTheme());
     setLookAndFeel(&lookAndFeel);
     addAndMakeVisible(panel);
+    // Read first: setting the limits resizes the window, and that saves its size.
+    const int w = juce::jlimit(826, 2360, (int)p.state.state.getProperty("uiWidth", 1180));
     setResizable(true, true);
     setResizeLimits(826, 595, 2360, 1700);
     if (auto* c = getConstrainer())
         c->setFixedAspectRatio((double)Panel::designWidth / Panel::designHeight);
-    const int w = juce::jlimit(826, 2360, (int)p.state.state.getProperty("uiWidth", 1180));
     setSize(w, juce::roundToInt(w * (double)Panel::designHeight / Panel::designWidth));
     startTimerHz(30);
 }

@@ -8,6 +8,8 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Windows: the plugins bring the C++ runtime along, so nobody has to install Microsoft's.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 include(FetchContent)
 FetchContent_Declare(
@@ -393,4 +395,22 @@ if(APPLE)
         COMMENT "Checking bundle signatures"
         VERBATIM)
     add_dependencies(sign_bundles ${MAGE_BUNDLES})
+endif()
+
+# Two test programs (see tests/): -DMAGE_TESTS=ON
+option(MAGE_TESTS "Build the test programs" OFF)
+if(MAGE_TESTS)
+    # Omen's own code: its sounds, files and window.
+    juce_add_console_app(OmenCheck PRODUCT_NAME "OmenCheck")
+    target_sources(OmenCheck PRIVATE tests/OmenCheck.cpp)
+    target_include_directories(OmenCheck PRIVATE src $<TARGET_PROPERTY:MAGEOmen,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(OmenCheck PRIVATE $<TARGET_PROPERTY:MAGEOmen,COMPILE_DEFINITIONS>)
+    target_link_libraries(OmenCheck PRIVATE MAGEOmen)
+
+    # Loads a finished VST3 the way a DAW does.
+    juce_add_console_app(HostCheck PRODUCT_NAME "HostCheck")
+    juce_generate_juce_header(HostCheck)
+    target_sources(HostCheck PRIVATE tests/HostCheck.cpp)
+    target_compile_definitions(HostCheck PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(HostCheck PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
 endif()
