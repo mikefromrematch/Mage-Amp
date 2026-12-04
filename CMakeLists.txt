@@ -165,6 +165,7 @@ target_include_directories(MAGEAttuner PRIVATE src)
 target_compile_definitions(MAGEAttuner PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
+    JUCE_COREGRAPHICS_RENDER_WITH_MULTIPLE_PAINT_CALLS=1    # the needle moves all the time: redraw only that
 )
 
 target_link_libraries(MAGEAttuner PRIVATE

@@ -39,6 +39,7 @@ private:
     juce::ComponentBoundsConstrainer constrainer;
     juce::ResizableBorderComponent resizer { this, &constrainer };
     juce::ComponentDragger dragger;
+    juce::TooltipWindow tooltips { this, 600 };
     mage::attuner::Reading shown;
     bool through = false, hot = false, hover = false, toolsLit = false;
 };

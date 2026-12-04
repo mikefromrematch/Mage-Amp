@@ -65,4 +65,5 @@ private:
     OrbAudioProcessor& processor;
     mage::ui::MageLookAndFeel lookAndFeel;
     orbui::Panel panel;
+    juce::TooltipWindow tooltips { this, 600 };
 };

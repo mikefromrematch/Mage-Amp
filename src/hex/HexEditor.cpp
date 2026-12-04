@@ -23,22 +23,6 @@ namespace
     // Where the hexagon is in its painting, as parts of the width and height (assets/brand/brush_symbols.py).
     constexpr float frameX = 0.48704f, frameY = 0.47518f, frameR = 0.38610f;
 
-    // The rings move all the time, so whatever stays the same is drawn once, at the screen's own resolution, and kept.
-    template <typename Paint>
-    void drawCached(juce::Graphics& g, juce::Image& cache, juce::Rectangle<int> area, Paint&& paint)
-    {
-        const float scale = juce::jlimit(0.5f, 4.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
-        const int w = juce::jmax(1, juce::roundToInt((float)area.getWidth() * scale)), h = juce::jmax(1, juce::roundToInt((float)area.getHeight() * scale));
-        if (cache.getWidth() != w || cache.getHeight() != h)
-        {
-            cache = juce::Image(juce::Image::ARGB, w, h, true);
-            juce::Graphics c(cache);
-            c.addTransform(juce::AffineTransform::scale((float)w / (float)area.getWidth(), (float)h / (float)area.getHeight()));
-            paint(c);
-        }
-        g.drawImageTransformed(cache, juce::AffineTransform::scale((float)area.getWidth() / (float)w, (float)area.getHeight() / (float)h));
-    }
-
     bool same(const Settings& a, const Settings& b)
     {
         for (size_t k = 0; k < numLanes; ++k)

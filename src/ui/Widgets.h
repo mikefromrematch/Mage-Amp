@@ -3,6 +3,23 @@
 
 namespace mage::ui
 {
+// For windows where something always moves: macOS may then ask for far more than that to be drawn again. Whatever
+// stays the same is drawn once, at the screen's own resolution, and kept in `cache`. Set `cache = {}` to draw it anew.
+template <typename Paint>
+void drawCached(juce::Graphics& g, juce::Image& cache, juce::Rectangle<int> area, Paint&& paint)
+{
+    const float scale = juce::jlimit(0.5f, 4.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const int w = juce::jmax(1, juce::roundToInt((float)area.getWidth() * scale)), h = juce::jmax(1, juce::roundToInt((float)area.getHeight() * scale));
+    if (cache.getWidth() != w || cache.getHeight() != h)
+    {
+        cache = juce::Image(juce::Image::ARGB, w, h, true);
+        juce::Graphics c(cache);
+        c.addTransform(juce::AffineTransform::scale((float)w / (float)area.getWidth(), (float)h / (float)area.getHeight()));
+        paint(c);
+    }
+    g.drawImageTransformed(cache, juce::AffineTransform::scale((float)area.getWidth() / (float)w, (float)area.getHeight() / (float)h));
+}
+
 // The active palette. These are reassigned from the current Theme at the start of
 // every paint call (see useThemeOf), so one plugin window can be Arcane while
 // another is Fae. Always paint on the message thread.

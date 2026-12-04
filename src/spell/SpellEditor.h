@@ -155,4 +155,5 @@ private:
     SpellAudioProcessor& processor;
     mage::ui::MageLookAndFeel lookAndFeel;
     spellui::Panel panel;
+    juce::TooltipWindow tooltips { this, 600 };
 };
