@@ -116,10 +116,5 @@ static juce::JUCEApplicationBase* createHostCheck() { return new HostCheck(); }
 int main(int argc, char* argv[])
 {
     juce::JUCEApplicationBase::createInstance = &createHostCheck;
-   #if JUCE_WINDOWS
-    juce::ignoreUnused(argc, argv);
-    return juce::JUCEApplicationBase::main();
-   #else
     return juce::JUCEApplicationBase::main(argc, (const char**)argv);
-   #endif
 }
