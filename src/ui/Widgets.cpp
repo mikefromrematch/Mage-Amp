@@ -389,6 +389,10 @@ void drawRuneTitle(juce::Graphics& g, Rune rune, const juce::String& text, juce:
 // ---------------------------------------------------------------------------
 MageLookAndFeel::MageLookAndFeel()
 {
+   #if JUCE_WINDOWS
+    // JUCE's usual choice there is Verdana, which is much wider than the Mac's font that the windows were laid out with.
+    juce::LookAndFeel::getDefaultLookAndFeel().setDefaultSansSerifTypefaceName("Segoe UI");
+   #endif
     applyTheme(arcaneTheme());
 }
 

@@ -1386,7 +1386,8 @@ Panel::Panel(OmenAudioProcessor& p, bool isStandalone)
             return;
         auto options = juce::MessageBoxOptions::makeOptionsOkCancel(juce::MessageBoxIconType::QuestionIcon,
             "Delete kit", "Delete \"" + name + "\"? This cannot be undone.", "Delete", "Cancel", this);
-        juce::AlertWindow::showAsync(options, [safe = juce::Component::SafePointer<Panel>(this), name](int result)
+        const juce::Component::SafePointer<Panel> safe(this);       // made out here, because Microsoft's compiler gets `this` wrong in the capture
+        juce::AlertWindow::showAsync(options, [safe, name](int result)
         {
             if (safe != nullptr && result == 1)
                 safe->processor.presets.deleteUserPreset(name);
@@ -1940,11 +1941,12 @@ OmenEditor::OmenEditor(OmenAudioProcessor& p)
     lookAndFeel.applyTheme(arcaneTheme());
     setLookAndFeel(&lookAndFeel);
     addAndMakeVisible(panel);
+    // Read first: setting the limits resizes the window, and that saves its size.
+    const int w = juce::jlimit(826, 2360, (int)p.state.state.getProperty("uiWidth", 1180));
     setResizable(true, true);
     setResizeLimits(826, 595, 2360, 1700);
     if (auto* c = getConstrainer())
         c->setFixedAspectRatio((double)Panel::designWidth / Panel::designHeight);
-    const int w = juce::jlimit(826, 2360, (int)p.state.state.getProperty("uiWidth", 1180));
     setSize(w, juce::roundToInt(w * (double)Panel::designHeight / Panel::designWidth));
     startTimerHz(30);
 }

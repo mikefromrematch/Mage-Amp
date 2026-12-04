@@ -1,0 +1,55 @@
+name: Build MAGE Omen for Windows
+
+on:
+  # GitHub's own computers, so nothing here touches the Mac runner.
+  push:
+    branches: [main, 'windows/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DMAGE_TESTS=ON
+
+      - name: Build Omen and the test programs
+        run: cmake --build build --config Release --parallel 4 --target MAGEOmen_Standalone MAGEOmen_VST3 OmenCheck HostCheck
+
+      - name: Test Omen's sounds, files and window
+        shell: bash
+        run: |
+          "$(find build -name OmenCheck.exe | head -1)" tests/omen_levels.txt pictures
+
+      - name: Load the VST3 like a DAW does
+        shell: bash
+        run: |
+          "$(find build -name HostCheck.exe | head -1)" "$(find build -type d -path '*/Release/VST3/MAGE Omen.vst3' | head -1)" 36
+
+      - name: Keep the window pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: omen-windows-pictures
+          path: pictures/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Package
+        shell: bash
+        run: packaging/package-windows.sh build
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: MAGE-Omen-Windows-test
+          path: dist/MAGE Omen/
+          if-no-files-found: error
+          retention-days: 14
