@@ -1,6 +1,6 @@
 # Getting the AAX plugins into regular Pro Tools
 
-The build makes `MAGE.aaxplugin`, `MAGE Spell.aaxplugin`, `MAGE Attuner.aaxplugin`, `MAGE Orb.aaxplugin`, `MAGE Omen.aaxplugin` and `MAGE Familiar.aaxplugin`.
+The build makes `MAGE.aaxplugin`, `MAGE Spell.aaxplugin`, `MAGE Attuner.aaxplugin`, `MAGE Orb.aaxplugin`, `MAGE Omen.aaxplugin`, `MAGE Familiar.aaxplugin` and `MAGE Hex.aaxplugin`.
 Regular Pro Tools only loads AAX plugins that are signed with PACE's tools. Without that
 signature they load only in the **Pro Tools Developer** build, which is fine for testing.
 

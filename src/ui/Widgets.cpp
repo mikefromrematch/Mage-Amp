@@ -154,6 +154,10 @@ namespace
                                       juce::ImageCache::getFromMemory(BinaryData::familiar_sigil_glow_png, BinaryData::familiar_sigil_glow_pngSize) };
         static const LogoImages face { juce::ImageCache::getFromMemory(BinaryData::familiar_face_ink_png, BinaryData::familiar_face_ink_pngSize),
                                        juce::ImageCache::getFromMemory(BinaryData::familiar_face_glow_png, BinaryData::familiar_face_glow_pngSize) };
+        static const LogoImages hex { juce::ImageCache::getFromMemory(BinaryData::hex_sigil_ink_png, BinaryData::hex_sigil_ink_pngSize),
+                                      juce::ImageCache::getFromMemory(BinaryData::hex_sigil_glow_png, BinaryData::hex_sigil_glow_pngSize) };
+        static const LogoImages frame { juce::ImageCache::getFromMemory(BinaryData::hex_frame_ink_png, BinaryData::hex_frame_ink_pngSize),
+                                        juce::ImageCache::getFromMemory(BinaryData::hex_frame_glow_png, BinaryData::hex_frame_glow_pngSize) };
         switch (logo)
         {
             case Logo::mark:         return mark;
@@ -164,6 +168,8 @@ namespace
             case Logo::omenSigil:    return omen;
             case Logo::familiarSigil: return cat;
             case Logo::familiarFace: return face;
+            case Logo::hexSigil:     return hex;
+            case Logo::hexFrame:     return frame;
         }
         return mark;
     }

@@ -72,6 +72,22 @@ A synth that follows your guitar, one note or power chord at a time.
 - Presets leave LOWEST STRING, LIVE/MIX, GUITAR and WAKE alone.
 - It hears single notes and power chords, not full chords. A palm-muted note right after an open power chord that contains it can come out as the chord's root.
 
+## MAGE Hex
+Six rhythmic effects ("curses"), each with its own step pattern. The patterns can have different lengths and speeds, so they
+drift against each other until LOCK pulls them back together.
+
+- **Where to put it:** after the amp, or on anything that holds notes: power chords, synths, drones, drums.
+- **CHOP** cuts the volume, **MAW** is a growling filter, **RUST** folds the sound over on itself, **METAL** is a ring modulator, **SHATTER** crushes it and **ECHO** throws single steps into a delay.
+- Click a ring, or a curse at the bottom, to edit it. Drag across the bars to draw its pattern. **STEPS** is its length (1 to 16) and **SPEED** how long each step is. **AMOUNT** is how strongly the steps are felt and **SLIDE** how smoothly one runs into the next.
+- **LOCK BACK TOGETHER** starts every pattern again every 1, 2, 4 or 8 bars, or never. The text next to it says how long they'd take to line up by themselves.
+- **CURSE IT** makes new patterns for every curse that's on. The knobs stay where they are, and undo brings the old patterns back.
+- It follows the song's tempo, time signature and position, so a part sounds the same every time you play it. With the song stopped (and in the app, which has its own TEMPO) the patterns start from the top with the first note after a silence.
+- Every knob, switch, length and speed can be automated. The steps themselves can't.
+- Presets leave MIX, OUTPUT and TEMPO alone. User presets are in `~/Documents/MAGE/Hex Presets`.
+- How it differs from Spell: Spell moves the audio around in time (reverses, repeats, stutters). Hex never does, apart from ECHO. It only changes how each moment sounds.
+
+Code: `src/hex/HexDSP.h` (the engine, no JUCE), `HexPresets.h` (the factory presets).
+
 ## Build locally
 Install CMake and Xcode Command Line Tools, then:
 ```sh
