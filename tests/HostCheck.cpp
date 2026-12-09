@@ -1,5 +1,5 @@
 // Loads a finished VST3 the way a DAW does, plays it, saves and restores it and opens its window.
-// usage: HostCheck <plugin.vst3> [note to play] [picture.png]
+// usage: HostCheck <plugin.vst3> [note to play]
 // Instruments get a MIDI note; effects get a guitar-like tone (110 Hz with harmonics) instead.
 #include <JuceHeader.h>
 #include <cstdio>
@@ -30,8 +30,6 @@ public:
         const auto args = getCommandLineParameterArray();
         const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(args[0].unquoted());
         const int note = args.size() > 1 ? args[1].getIntValue() : 36;
-        if (args.size() > 2)
-            pictureFile = juce::File::getCurrentWorkingDirectory().getChildFile(args[2].unquoted());
         juce::VST3PluginFormat format;
         juce::OwnedArray<juce::PluginDescription> found;
         format.findAllTypesForFile(found, file.getFullPathName());
@@ -102,13 +100,6 @@ public:
         window = std::make_unique<juce::DocumentWindow>("HostCheck", juce::Colours::black, 0);
         window->setContentNonOwned(editor.get(), true);
         window->setVisible(true);
-        if (pictureFile != juce::File())
-        {
-            const auto image = editor->createComponentSnapshot(editor->getLocalBounds(), true, 1.0f);
-            pictureFile.deleteFile();
-            juce::FileOutputStream out(pictureFile);
-            check(juce::PNGImageFormat().writeImageToStream(image, out), "draws its window: " + pictureFile.getFileName());
-        }
         startTimer(3000);
     }
 
@@ -131,7 +122,6 @@ private:
         quit();
     }
     std::unique_ptr<juce::AudioPluginInstance> plugin;
-    juce::File pictureFile;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
     std::unique_ptr<juce::DocumentWindow> window;
 };

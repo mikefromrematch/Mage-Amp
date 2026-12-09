@@ -26,6 +26,7 @@ jobs:
           MAGE_Standalone MAGE_VST3 MAGESpell_Standalone MAGESpell_VST3 MAGEAttuner_Standalone MAGEAttuner_VST3
           MAGEOrb_Standalone MAGEOrb_VST3 MAGEOmen_Standalone MAGEOmen_VST3 MAGEFamiliar_Standalone MAGEFamiliar_VST3
           MAGEHex_Standalone MAGEHex_VST3 OmenCheck HostCheck
+          MAGESnap MAGESpellSnap MAGEAttunerSnap MAGEOrbSnap MAGEFamiliarSnap MAGEHexSnap
 
       - name: Test Omen's sounds, files and window
         shell: bash
@@ -39,8 +40,18 @@ jobs:
           failed=0
           for NAME in "MAGE" "MAGE Spell" "MAGE Attuner" "MAGE Orb" "MAGE Omen" "MAGE Familiar" "MAGE Hex"; do
             echo "== $NAME"
-            "$host" "$(find build -type d -path "*/Release/VST3/$NAME.vst3" | head -1)" 36 "pictures/$NAME.png" || failed=1
+            "$host" "$(find build -type d -path "*/Release/VST3/$NAME.vst3" | head -1)" 36 || failed=1
           done
+          exit $failed
+
+      - name: Draw each window
+        shell: bash
+        run: |
+          failed=0
+          for T in MAGE MAGESpell MAGEAttuner MAGEOrb MAGEFamiliar MAGEHex; do
+            "$(find build -name "${T}Snap.exe" | head -1)" "pictures/$T.png" || failed=1
+          done
+          "$(find build -name MAGESnap.exe | head -1)" "pictures/MAGE Fae.png" ampChannel 1 || failed=1
           exit $failed
 
       - name: Keep the window pictures
