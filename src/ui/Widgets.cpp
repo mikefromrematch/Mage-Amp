@@ -655,9 +655,11 @@ void Footswitch::paint(juce::Graphics& g)
 {
     useThemeOf(*this);
     auto r = getLocalBounds().toFloat();
-    // LED (top)
-    const float ledR = juce::jmin(8.0f, r.getWidth() * 0.1f);
-    const juce::Point<float> lc(r.getCentreX(), r.getY() + ledR * 2.0f);
+    // LED above the switch, or to its left when the switch is given a wide, low space.
+    const bool beside = r.getWidth() > r.getHeight() * 1.3f;
+    const float ledR = juce::jmin(8.0f, (beside ? r.getHeight() : r.getWidth()) * 0.1f);
+    const juce::Point<float> lc = beside ? juce::Point<float>(r.getX() + ledR * 2.0f, r.getCentreY())
+                                         : juce::Point<float>(r.getCentreX(), r.getY() + ledR * 2.0f);
     if (on)
     {
         juce::ColourGradient halo(accent.withAlpha(0.55f), lc.x, lc.y, accent.withAlpha(0.0f), lc.x + ledR * 3.0f, lc.y, true);
@@ -675,7 +677,7 @@ void Footswitch::paint(juce::Graphics& g)
     }
 
     // Chrome footswitch (bottom)
-    auto sw = r.withTrimmedTop(ledR * 4.5f);
+    auto sw = beside ? r.reduced(ledR * 4.5f, 0.0f) : r.withTrimmedTop(ledR * 4.5f);
     const float d = juce::jmin(sw.getWidth(), sw.getHeight()) * 0.92f;
     const auto c = sw.getCentre();
     const float press = pressed ? 1.5f : 0.0f;

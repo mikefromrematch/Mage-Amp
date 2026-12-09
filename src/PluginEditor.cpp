@@ -10,13 +10,16 @@ using namespace mage::ui::colours;
 namespace layout
 {
     using R = juce::Rectangle<float>;
-    const R gate   { 20.0f, 148.0f, 170.0f, 158.0f };
-    const R comp   { 20.0f, 318.0f, 170.0f, 152.0f };
-    const R amp    { 210.0f, 148.0f, 1180.0f, 322.0f };
-    const R cab    { 1410.0f, 148.0f, 170.0f, 322.0f };
-    const R pedals[] = { { 20.0f, 492.0f, 300.0f, 388.0f }, { 340.0f, 492.0f, 300.0f, 388.0f },
-                         { 660.0f, 492.0f, 300.0f, 388.0f }, { 980.0f, 492.0f, 300.0f, 388.0f } };
-    const R output { 1300.0f, 492.0f, 280.0f, 388.0f };
+    // The amp head, with the gate and compressor as its input section; the cabinet and
+    // output share the right-hand column; the four pedals run along the bottom.
+    const R amp    { 24.0f, 99.0f, 1240.0f, 400.0f };
+    const R gate   { 44.0f, 157.0f, 290.0f, 124.0f };
+    const R comp   { 44.0f, 287.0f, 290.0f, 124.0f };
+    const R column { 1288.0f, 99.0f, 288.0f, 777.0f };
+    const R cab    { 1288.0f, 99.0f, 288.0f, 380.0f };
+    const R output { 1288.0f, 491.0f, 288.0f, 385.0f };
+    const R pedals[] = { { 24.0f, 523.0f, 288.0f, 353.0f }, { 341.0f, 523.0f, 288.0f, 353.0f },
+                         { 658.0f, 523.0f, 288.0f, 353.0f }, { 975.0f, 523.0f, 288.0f, 353.0f } };
     // Indexed by mage::Pedal.
     const char* pedalTitles[mage::numPedals] = { "OCTAVE", "DRIVE", "SHIMMER", "PHASER", "CHORUS", "DELAY", "REVERB", "SPELL" };
     const char* pedalTaglines[2][mage::numPedals] = {
@@ -27,9 +30,11 @@ namespace layout
     const Rune pedalRunes[mage::numPedals] = { Rune::octave, Rune::drive, Rune::shimmer,
                                                Rune::phaser, Rune::chorus, Rune::delay, Rune::reverb, Rune::spell };
     // x centre of each gap an amp marker can sit in (before slot 0 ... after slot 3).
-    const float ampGapX[] = { 20.0f, 330.0f, 650.0f, 970.0f, 1290.0f };
-    constexpr float cableY = 492.0f + 187.5f;
-    const float ampKnobX[] = { 65.0f, 245.0f, 385.0f, 525.0f, 705.0f, 845.0f, 985.0f };
+    const float ampGapX[] = { 24.0f, 326.5f, 643.5f, 960.5f, 1276.0f };
+    constexpr float cableY = 523.0f + 285.0f;   // level with the footswitches
+    // Knob centres across the amp, from its left edge: gain, then the EQ and power sections.
+    const float ampKnobX[] = { 435.0f, 607.0f, 722.0f, 837.0f, 949.0f, 1060.0f, 1171.0f };
+    const float ampDividerX[] = { 320.0f, 550.0f, 894.0f };
 
     juce::Rectangle<int> i(float x, float y, float w, float h) { return R(x, y, w, h).toNearestInt(); }
 }
@@ -347,7 +352,7 @@ void MainPanel::layoutPedals()
             view.toggle->setBounds(layout::i(r.getCentreX() - 64.0f, r.getY() + 70.0f, 140.0f, 24.0f));
             view.toggle->setVisible(true);
         }
-        view.footswitch->setBounds(layout::i(r.getCentreX() - 42.0f, r.getY() + 244.0f, 84.0f, 112.0f));
+        view.footswitch->setBounds(layout::i(r.getCentreX() - 62.0f, r.getY() + 246.0f, 124.0f, 78.0f));
         view.footswitch->setVisible(true);
         if (type == (int)mage::Pedal::delay)
         {
@@ -361,7 +366,7 @@ void MainPanel::layoutPedals()
             // four knobs belong to whichever spell is chosen.
             spellPick.setBounds(layout::i(r.getX() + 26.0f, r.getY() + 68.0f, r.getWidth() - 52.0f, 26.0f));
             spellPick.setVisible(true);
-            spellCast.setBounds(layout::i(r.getX() + 22.0f, r.getBottom() - 70.0f, 92.0f, 24.0f));
+            spellCast.setBounds(layout::i(r.getRight() - 104.0f, r.getBottom() - 103.0f, 92.0f, 24.0f));
             spellCast.setVisible(true);
             if (spell > 0)
             {
@@ -384,7 +389,7 @@ void MainPanel::layoutPedals()
         ampMarkers[(size_t)g].setBounds(layout::i(layout::ampGapX[g] - 21.0f, layout::cableY - 21.0f, 42.0f, 42.0f));
         ampMarkers[(size_t)g].setActive(g == amp);
     }
-    repaint(layout::i(0.0f, 480.0f, 1300.0f, 410.0f));
+    repaint(layout::i(0.0f, 510.0f, 1290.0f, 390.0f));
 }
 
 void MainPanel::showSlotMenu(int slot)
@@ -615,7 +620,7 @@ void MainPanel::refresh()
     if (const bool g = processor.gateIsOpen.load(); g != gateLed)
     {
         gateLed = g;
-        repaint(layout::i(layout::gate.getRight() - 30.0f, layout::gate.getY() + 12.0f, 24.0f, 24.0f));
+        repaint(layout::i(layout::gate.getRight() - 30.0f, layout::gate.getY(), 24.0f, 24.0f));
     }
 
     updateCabSummary();
@@ -808,63 +813,41 @@ void MainPanel::paint(juce::Graphics& g)
 
     g.setFont(font(15.0f, true, 0.1f));
     g.setColour(cyan);
-    g.drawText("IN", 1116.0f, 26.0f, 36.0f, 28.0f, juce::Justification::centredRight);
+    g.drawText("IN", 1310.0f, 25.0f, 36.0f, 28.0f, juce::Justification::centredRight);
     g.setColour(pink);
-    g.drawText("OUT", 1340.0f, 26.0f, 50.0f, 28.0f, juce::Justification::centredRight);
+    g.drawText("OUT", 1446.0f, 25.0f, 48.0f, 28.0f, juce::Justification::centredRight);
 
-    // ---- Horizon wordmark ----
-    // The brush "Mage" wordmark sits on the horizon line; the lines and etchings stop short of it.
-    const float markH = 90.0f;
-    const float markW = markH * logoAspect(Logo::wordmark);
-    const float gapL = W * 0.5f - markW * 0.5f - 6.0f, gapR = W * 0.5f + markW * 0.5f + 6.0f;
-
-    for (int n = 0; n < 17; ++n)
+    // ---- Amp head ----
     {
-        const float x = 18.0f + (float)n * 96.0f;
-        if (x + 56.0f > gapL - 10.0f && x < gapR + 10.0f)
-            continue;
-        juce::Path etching;
-        if (fae)
-        {
-            // Little four-point stars, alternating large and small.
-            const float cx = x + 28.0f, cy = 112.0f, rr = (n % 2 == 0) ? 15.0f : 8.0f;
-            etching.startNewSubPath(cx, cy - rr);
-            etching.quadraticTo(cx, cy, cx + rr, cy);
-            etching.quadraticTo(cx, cy, cx, cy + rr);
-            etching.quadraticTo(cx, cy, cx - rr, cy);
-            etching.quadraticTo(cx, cy, cx, cy - rr);
-            etching.closeSubPath();
-            g.setColour(T.etching.withAlpha(0.8f));
-        }
-        else
-        {
-            etching.startNewSubPath(x, 112.0f);
-            etching.lineTo(x + 28.0f, 88.0f);
-            etching.lineTo(x + 56.0f, 112.0f);
-            etching.lineTo(x + 28.0f, 136.0f);
-            etching.closeSubPath();
-            g.setColour(T.etching.withAlpha(0.55f));
-        }
-        g.strokePath(etching, juce::PathStrokeType(0.8f));
-    }
-    g.setColour(cyan.withAlpha(0.8f));
-    g.drawLine(0.0f, 112.0f, gapL, 112.0f, 1.0f);
-    g.setColour(pink.withAlpha(0.8f));
-    g.drawLine(gapR, 112.0f, W, 112.0f, 1.0f);
-    g.setColour(cyan);
-    g.fillEllipse(gapL - 4.0f, 108.5f, 7.0f, 7.0f);
-    g.setColour(pink);
-    g.fillEllipse(gapR - 3.0f, 108.5f, 7.0f, 7.0f);
-    drawLogo(g, Logo::wordmark, { W * 0.5f - markW * 0.5f, 112.0f - markH * 0.5f, markW, markH });
+        const auto r = layout::amp;
+        drawPanel(g, r, cyan, 22.0f);
+        // The animated magic frieze (a child component) fills the band above this line.
+        g.setColour(cyan.withAlpha(0.25f));
+        g.drawLine(r.getX() + 24.0f, r.getY() + 54.0f, r.getRight() - 24.0f, r.getY() + 54.0f, 1.0f);
+        g.drawLine(r.getX() + 24.0f, r.getY() + 331.0f, r.getRight() - 24.0f, r.getY() + 331.0f, 1.0f);
 
-    // ---- Noise gate ----
-    {
-        const auto r = layout::gate;
-        drawPanel(g, r, cyan, 13.0f);
-        drawRuneTitle(g, Rune::gate, "NOISE GATE", { r.getX(), r.getY() + 12.0f, r.getWidth() - 22.0f, 24.0f },
-                      font(13.0f, true, 0.1f), ivory, 18.0f);
-        // Gate-open lamp in the top-right corner.
-        const juce::Point<float> led(r.getRight() - 18.0f, r.getY() + 24.0f);
+        // Section captions and dividers
+        auto caption = [&](float x0, float x1, Rune rune, const char* text, juce::Colour c)
+        {
+            drawRuneTitle(g, rune, text, { r.getX() + x0, r.getY() + 62.0f, x1 - x0, 20.0f },
+                          font(11.0f, true, 0.3f), c.withAlpha(0.85f), 18.0f);
+        };
+        caption(layout::ampDividerX[0], layout::ampDividerX[1], Rune::gain, "PREAMP", cyan);
+        caption(layout::ampDividerX[1], layout::ampDividerX[2], Rune::equalizer, "EQUALIZER", blue);
+        caption(layout::ampDividerX[2], r.getWidth() - 14.0f, Rune::power, "POWER", pink);
+        g.setColour(T.divider);
+        for (float x : layout::ampDividerX)
+            g.drawLine(r.getX() + x, r.getY() + 70.0f, r.getX() + x, r.getY() + 314.0f, 1.0f);
+
+        // The input section: noise gate above, compressor below.
+        drawRuneTitle(g, Rune::gate, "NOISE GATE", layout::gate.withHeight(24.0f).withTrimmedRight(40.0f),
+                      font(12.0f, true, 0.12f), ivory, 17.0f);
+        drawRuneTitle(g, Rune::compressor, "COMPRESSOR", layout::comp.withHeight(24.0f).withTrimmedRight(40.0f),
+                      font(12.0f, true, 0.12f), ivory, 17.0f);
+        g.setColour(T.divider);
+        g.drawLine(layout::gate.getX() + 16.0f, layout::comp.getY() - 4.0f, layout::gate.getRight() - 16.0f, layout::comp.getY() - 4.0f, 1.0f);
+        // Gate-open lamp at the end of the gate's title.
+        const juce::Point<float> led(layout::gate.getRight() - 18.0f, layout::gate.getY() + 12.0f);
         if (gateLed)
         {
             g.setColour(cyan.withAlpha(0.3f));
@@ -874,57 +857,26 @@ void MainPanel::paint(juce::Graphics& g)
         g.fillEllipse(led.x - 5.0f, led.y - 5.0f, 10.0f, 10.0f);
         g.setColour(gateLed ? cyan.brighter(0.5f) : muted.withAlpha(0.5f));
         g.drawEllipse(led.x - 7.0f, led.y - 7.0f, 14.0f, 14.0f, 1.2f);
-    }
 
-    // ---- Compressor ----
-    {
-        const auto r = layout::comp;
-        drawPanel(g, r, violet, 13.0f);
-        drawRuneTitle(g, Rune::compressor, "COMPRESSOR", { r.getX(), r.getY() + 12.0f, r.getWidth(), 24.0f },
-                      font(13.0f, true, 0.1f), ivory, 18.0f);
-    }
-
-    // ---- Amp head ----
-    {
-        const auto r = layout::amp;
-        drawPanel(g, r, cyan, 22.0f);
-        // The animated magic frieze (a child component) fills the band above this line.
-        g.setColour(cyan.withAlpha(0.25f));
-        g.drawLine(r.getX() + 24.0f, r.getY() + 54.0f, r.getRight() - 24.0f, r.getY() + 54.0f, 1.0f);
-        g.drawLine(r.getX() + 24.0f, r.getY() + 266.0f, r.getRight() - 24.0f, r.getY() + 266.0f, 1.0f);
-
-        // Section captions and dividers
-        auto caption = [&](float x0, float x1, Rune rune, const char* text, juce::Colour c)
-        {
-            drawRuneTitle(g, rune, text, { r.getX() + x0, r.getY() + 58.0f, x1 - x0, 20.0f },
-                          font(11.0f, true, 0.3f), c.withAlpha(0.85f), 18.0f);
-        };
-        caption(layout::ampKnobX[0], layout::ampKnobX[0] + 130.0f, Rune::gain, "PREAMP", cyan);
-        caption(layout::ampKnobX[1], layout::ampKnobX[3] + 130.0f, Rune::equalizer, "EQUALIZER", blue);
-        caption(layout::ampKnobX[4], layout::ampKnobX[6] + 130.0f, Rune::power, "POWER", pink);
-        g.setColour(T.divider);
-        for (float x : { 215.0f, 675.0f })
-            g.drawLine(r.getX() + x, r.getY() + 66.0f, r.getX() + x, r.getY() + 250.0f, 1.0f);
-
-        // The channel switch sits in the middle of this strip.
+        // The channel switch sits in the middle of the bottom strip.
         g.setColour(muted.withAlpha(0.8f));
         g.setFont(font(11.0f, true, 0.4f));
-        g.drawText(juce::String::fromUTF8("MAGE   \xc2\xb7"), r.getCentreX() - 340.0f, r.getY() + 276.0f, 110.0f, 20.0f,
+        g.drawText(juce::String::fromUTF8("MAGE   \xc2\xb7"), r.getCentreX() - 340.0f, r.getY() + 348.0f, 110.0f, 20.0f,
                    juce::Justification::centredRight);
-        g.drawText(juce::String::fromUTF8("\xc2\xb7   MK I"), r.getCentreX() + 230.0f, r.getY() + 276.0f, 110.0f, 20.0f,
+        g.drawText(juce::String::fromUTF8("\xc2\xb7   MK I"), r.getCentreX() + 230.0f, r.getY() + 348.0f, 110.0f, 20.0f,
                    juce::Justification::centredLeft);
         for (auto pt : { r.getTopLeft().translated(26.0f, 28.0f), r.getTopRight().translated(-26.0f, 28.0f),
                          r.getBottomLeft().translated(26.0f, -28.0f), r.getBottomRight().translated(-26.0f, -28.0f) })
             drawScrew(g, pt, 9.0f, cyan);
     }
 
-    // ---- Cabinet / IR ----
+    // ---- Cabinet and output: one column ----
+    drawPanel(g, layout::column, pink, 15.0f);
     {
         const auto r = layout::cab;
-        drawPanel(g, r, pink, 13.0f);
-        drawRuneTitle(g, Rune::cabinet, "CABINET / IR", { r.getX(), r.getY() + 14.0f, r.getWidth(), 24.0f },
+        drawRuneTitle(g, Rune::cabinet, "CABINET / IR", { r.getX(), r.getY() + 18.0f, r.getWidth(), 24.0f },
                       font(14.0f, true, 0.1f), ivory, 20.0f);
-        const juce::Rectangle<float> screen(r.getX() + 16.0f, r.getY() + 46.0f, r.getWidth() - 32.0f, 58.0f);
+        const juce::Rectangle<float> screen(r.getX() + 20.0f, r.getY() + 52.0f, r.getWidth() - 40.0f, 62.0f);
         g.setColour(T.screen);
         g.fillRoundedRectangle(screen, 6.0f);
         g.setColour(pink.withAlpha(0.35f));
@@ -936,6 +888,8 @@ void MainPanel::paint(juce::Graphics& g)
         g.setFont(font(13.0f, true));
         g.drawFittedText(cabText, screen.withTrimmedTop(20.0f).reduced(6.0f, 2.0f).toNearestInt(),
                          juce::Justification::centred, 2);
+        g.setColour(T.divider);
+        g.drawLine(r.getX() + 28.0f, layout::output.getY(), r.getRight() - 28.0f, layout::output.getY(), 1.0f);
     }
 
     // ---- Pedals ----
@@ -964,15 +918,15 @@ void MainPanel::paint(juce::Graphics& g)
         g.setColour(muted);
         g.setFont(font(9.5f, true, 0.25f));
         g.drawText(layout::pedalTaglines[ch][type], r.getX(), r.getY() + 48.0f, r.getWidth(), 14.0f, juce::Justification::centred);
-        if (type != (int)mage::Pedal::spell)
-            drawSectionRune(g, rune, { r.getX() + 24.0f, r.getBottom() - 72.0f, 38.0f, 38.0f }, 0.35f, a);
-        drawSectionRune(g, rune, { r.getRight() - 62.0f, r.getBottom() - 72.0f, 38.0f, 38.0f }, 0.35f, a);
+        drawSectionRune(g, rune, { r.getX() + 24.0f, r.getBottom() - 72.0f, 38.0f, 38.0f }, 0.35f, a);
+        if (type != (int)mage::Pedal::spell)   // Spell's CAST sits there
+            drawSectionRune(g, rune, { r.getRight() - 62.0f, r.getBottom() - 72.0f, 38.0f, 38.0f }, 0.35f, a);
         for (auto pt : { r.getTopLeft().translated(16.0f, 16.0f), r.getTopRight().translated(-16.0f, 16.0f),
                          r.getBottomLeft().translated(16.0f, -16.0f), r.getBottomRight().translated(-16.0f, -16.0f) })
             drawScrew(g, pt, 5.0f, a);
     }
     // Patch cables between the pedals and into the output module
-    for (float x : { 320.0f, 640.0f, 960.0f, 1280.0f })
+    for (float x : { 312.0f, 629.0f, 946.0f, 1263.0f })
     {
         const juce::Rectangle<float> cable(x - 8.0f, layout::cableY - 5.5f, 36.0f, 11.0f);
         g.setColour(T.header);
@@ -985,13 +939,15 @@ void MainPanel::paint(juce::Graphics& g)
     // ---- Output ----
     {
         const auto r = layout::output;
-        drawPanel(g, r, pink, 15.0f);
-        drawRuneTitle(g, Rune::output, "OUTPUT", { r.getX(), r.getY() + 16.0f, r.getWidth() - 40.0f, 30.0f },
-                      font(20.0f, true, 0.2f), ivory, 24.0f);
+        drawRuneTitle(g, Rune::output, "OUTPUT", { r.getX(), r.getY() + 18.0f, r.getWidth() - 40.0f, 28.0f },
+                      font(18.0f, true, 0.2f), ivory, 22.0f);
         g.setColour(muted);
         g.setFont(font(9.5f, true, 0.25f));
-        g.drawText(juce::String::fromUTF8("STEREO  \xc2\xb7  4x OVERSAMPLED"), r.getX(), r.getBottom() - 52.0f, r.getWidth() - 40.0f, 14.0f,
+        g.drawText(juce::String::fromUTF8("STEREO  \xc2\xb7  4x OVERSAMPLED"), r.getX(), r.getBottom() - 44.0f, r.getWidth() - 40.0f, 14.0f,
                    juce::Justification::centred);
+        for (auto pt : { layout::column.getTopLeft().translated(16.0f, 16.0f), layout::column.getTopRight().translated(-16.0f, 16.0f),
+                         layout::column.getBottomLeft().translated(16.0f, -16.0f), layout::column.getBottomRight().translated(-16.0f, -16.0f) })
+            drawScrew(g, pt, 5.0f, pink);
     }
 }
 
@@ -1001,15 +957,17 @@ void MainPanel::resized()
 
     // Header
     prevPreset.setBounds(i(300, 19, 40, 40));
-    presetBox.setBounds(i(346, 19, 330, 40));
-    nextPreset.setBounds(i(682, 19, 40, 40));
-    savePreset.setBounds(i(736, 19, 40, 40));
-    deletePreset.setBounds(i(782, 19, 40, 40));
-    undoButton.setBounds(i(850, 19, 40, 40));
-    redoButton.setBounds(i(896, 19, 40, 40));
-    transpose.setBounds(i(956, 19, 150, 40));
-    inMeter.setBounds(i(1160, 32, 170, 14));
-    outMeter.setBounds(i(1396, 32, 170, 14));
+    presetBox.setBounds(i(346, 19, 280, 40));
+    nextPreset.setBounds(i(632, 19, 40, 40));
+    savePreset.setBounds(i(682, 19, 40, 40));
+    deletePreset.setBounds(i(728, 19, 40, 40));
+    undoButton.setBounds(i(786, 19, 40, 40));
+    redoButton.setBounds(i(832, 19, 40, 40));
+    transpose.setBounds(i(884, 19, 150, 40));
+    orbButton.setBounds(i(1052, 22, 122, 34));
+    tunerButton.setBounds(i(1182, 22, 122, 34));
+    inMeter.setBounds(i(1352, 32, 92, 14));
+    outMeter.setBounds(i(1500, 32, 84, 14));
 
     // Amp
     {
@@ -1017,36 +975,31 @@ void MainPanel::resized()
         frieze.setBounds(i(r.getX() + 44.0f, r.getY() + 9.0f, r.getWidth() - 88.0f, 42.0f));
         Knob* knobs[] = { &gain, &bass, &mid, &treble, &presence, &depth, &master };
         for (int n = 0; n < 7; ++n)
-            knobs[n]->setBounds(i(r.getX() + layout::ampKnobX[n], r.getY() + 80.0f, 130.0f, 172.0f));
-        channelSwitch.setBounds(i(r.getCentreX() - 215.0f, r.getY() + 272.0f, 430.0f, 28.0f));
+        {
+            const float w = n == 0 ? 160.0f : 112.0f, h = n == 0 ? 222.0f : 190.0f;
+            knobs[n]->setBounds(i(r.getX() + layout::ampKnobX[n] - w * 0.5f, r.getY() + (n == 0 ? 90.0f : 108.0f), w, h));
+        }
+        channelSwitch.setBounds(i(r.getCentreX() - 215.0f, r.getY() + 344.0f, 430.0f, 28.0f));
     }
 
-    // Gate
+    // The amp's input section: gate and compressor, two knobs and two switches each.
+    for (auto [r, a, b, on, mode] : { std::tuple(layout::gate, &gateThreshold, &gateRelease, &gateOn, &gatePost),
+                                      std::tuple(layout::comp, &compSustain, &compLevel, &compOn, &compParallel) })
     {
-        const auto r = layout::gate;
-        gateThreshold.setBounds(i(r.getX() + 10.0f, r.getY() + 36.0f, 75.0f, 84.0f));
-        gateRelease.setBounds(i(r.getX() + 85.0f, r.getY() + 36.0f, 75.0f, 84.0f));
-        gateOn.setBounds(i(r.getX() + 16.0f, r.getY() + 122.0f, 60.0f, 24.0f));
-        gatePost.setBounds(i(r.getX() + 86.0f, r.getY() + 122.0f, 80.0f, 24.0f));
-    }
-
-    // Compressor
-    {
-        const auto r = layout::comp;
-        compSustain.setBounds(i(r.getX() + 10.0f, r.getY() + 36.0f, 75.0f, 84.0f));
-        compLevel.setBounds(i(r.getX() + 85.0f, r.getY() + 36.0f, 75.0f, 84.0f));
-        compOn.setBounds(i(r.getX() + 16.0f, r.getY() + 120.0f, 60.0f, 24.0f));
-        compParallel.setBounds(i(r.getX() + 86.0f, r.getY() + 120.0f, 80.0f, 24.0f));
+        a->setBounds(i(r.getX(), r.getY() + 24.0f, 92.0f, 100.0f));
+        b->setBounds(i(r.getX() + 92.0f, r.getY() + 24.0f, 92.0f, 100.0f));
+        on->setBounds(i(r.getX() + 196.0f, r.getY() + 48.0f, 92.0f, 24.0f));
+        mode->setBounds(i(r.getX() + 196.0f, r.getY() + 80.0f, 92.0f, 24.0f));
     }
 
     // Cabinet
     {
         const auto r = layout::cab;
-        loadIR.setBounds(i(r.getX() + 16.0f, r.getY() + 112.0f, 66.0f, 28.0f));
-        bypassIR.setBounds(i(r.getX() + 88.0f, r.getY() + 112.0f, 66.0f, 28.0f));
-        openCabRoom.setBounds(i(r.getX() + 16.0f, r.getY() + 146.0f, r.getWidth() - 32.0f, 30.0f));
-        lowCut.setBounds(i(r.getX() + 10.0f, r.getY() + 186.0f, 75.0f, 112.0f));
-        highCut.setBounds(i(r.getX() + 85.0f, r.getY() + 186.0f, 75.0f, 112.0f));
+        loadIR.setBounds(i(r.getX() + 20.0f, r.getY() + 126.0f, 120.0f, 30.0f));
+        bypassIR.setBounds(i(r.getX() + 148.0f, r.getY() + 126.0f, 120.0f, 30.0f));
+        openCabRoom.setBounds(i(r.getX() + 20.0f, r.getY() + 164.0f, r.getWidth() - 40.0f, 32.0f));
+        lowCut.setBounds(i(r.getX() + 24.0f, r.getY() + 210.0f, 120.0f, 150.0f));
+        highCut.setBounds(i(r.getX() + 144.0f, r.getY() + 210.0f, 120.0f, 150.0f));
     }
 
     // Pedals
@@ -1055,17 +1008,14 @@ void MainPanel::resized()
     // Output
     {
         const auto r = layout::output;
-        output.setBounds(i(r.getX() + 24.0f, r.getY() + 66.0f, 192.0f, 236.0f));
-        outMeterTall.setBounds(i(r.getRight() - 46.0f, r.getY() + 24.0f, 18.0f, r.getHeight() - 56.0f));
+        output.setBounds(i(r.getX() + 22.0f, r.getY() + 58.0f, 200.0f, 262.0f));
+        outMeterTall.setBounds(i(r.getRight() - 46.0f, r.getY() + 22.0f, 18.0f, r.getHeight() - 74.0f));
     }
 
     // The Cab Room covers everything below the header, so presets and meters stay in view.
     cabRoomView.setBounds(0, 79, designWidth, designHeight - 79);
     orbRoomView.setBounds(0, 79, designWidth, designHeight - 79);
     tunerRoomView.setBounds(0, 79, designWidth, designHeight - 79);
-    // The ORB and TUNER buttons sit on the horizon line, left of the wordmark.
-    orbButton.setBounds(i(20, 94, 150, 34));
-    tunerButton.setBounds(i(180, 94, 150, 34));
 }
 
 // ===========================================================================
