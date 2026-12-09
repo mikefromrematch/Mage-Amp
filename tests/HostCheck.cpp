@@ -1,5 +1,6 @@
 // Loads a finished VST3 the way a DAW does, plays it, saves and restores it and opens its window.
 // usage: HostCheck <plugin.vst3> [note to play]
+// Instruments get a MIDI note; effects get a guitar-like tone (110 Hz with harmonics) instead.
 #include <JuceHeader.h>
 #include <cstdio>
 
@@ -52,6 +53,13 @@ public:
             if (i == 2) midi.addEvent(juce::MidiMessage::noteOn(1, note, 1.0f), 100);
             if (i == 300) midi.addEvent(juce::MidiMessage::noteOff(1, note), 0);
             buffer.clear();
+            if (!found[0]->isInstrument && i >= 2 && i < 300)
+                for (int c = 0; c < plugin->getTotalNumInputChannels(); ++c)
+                    for (int s = 0; s < 480; ++s)
+                    {
+                        const double t = (i * 480 + s) / 48000.0, w = 2.0 * juce::MathConstants<double>::pi * 110.0 * t;
+                        buffer.setSample(c, s, (float)(0.3 * std::sin(w) + 0.1 * std::sin(2 * w) + 0.05 * std::sin(3 * w)));
+                    }
             const double start = juce::Time::getMillisecondCounterHiRes();
             plugin->processBlock(buffer, midi);
             slowest = juce::jmax(slowest, juce::Time::getMillisecondCounterHiRes() - start);
@@ -62,14 +70,20 @@ public:
                     peak = juce::jmax(peak, std::abs(buffer.getSample(c, s)));
                 }
         }
-        check(peak > 0.01f && peak < 4.0f && !bad, "plays a note: peak " + juce::String(peak, 2) + ", slowest 10 ms block took " + juce::String(slowest, 2) + " ms");
+        const auto timing = ", slowest 10 ms block took " + juce::String(slowest, 2) + " ms";
+        if (found[0]->isInstrument)
+            check(peak > 0.01f && peak < 4.0f && !bad, "plays a note: peak " + juce::String(peak, 2) + timing);
+        else   // a tuner may mute, a gate may close: only ask that the sound stays sane
+            check(peak < 4.0f && !bad, "plays a guitar tone through: peak " + juce::String(peak, 2) + timing);
 
         juce::MemoryBlock saved;
         plugin->getStateInformation(saved);
         juce::AudioProcessorParameter* changed = nullptr;
         for (auto* p : plugin->getParameters())
             if (changed == nullptr && p->isAutomatable() && !p->isDiscrete()) changed = p;
-        check(changed != nullptr && saved.getSize() > 100, "has parameters, and a session of " + juce::String((int)saved.getSize()) + " bytes");
+        check(saved.getSize() > 100, "saves a session of " + juce::String((int)saved.getSize()) + " bytes");
+        if (changed == nullptr)
+            std::printf("     no knobs, only choices: skipping the knob restore\n");
         if (changed != nullptr)
         {
             const float before = changed->getValue();

@@ -89,7 +89,8 @@ OrbRoomView::OrbRoomView(MageAudioProcessor& p)
         const auto name = library.all()[(size_t)index].name;
         auto options = juce::MessageBoxOptions::makeOptionsOkCancel(juce::MessageBoxIconType::QuestionIcon,
             "Delete Orb preset", "Delete \"" + name + "\"? This cannot be undone.", "Delete", "Cancel", this);
-        juce::AlertWindow::showAsync(options, [safe = juce::Component::SafePointer<OrbRoomView>(this), name](int result)
+        const juce::Component::SafePointer<OrbRoomView> safe(this);   // made out here: Microsoft's compiler gets `this` wrong in a nested capture
+        juce::AlertWindow::showAsync(options, [safe, name](int result)
         {
             if (safe != nullptr && result == 1)
             {

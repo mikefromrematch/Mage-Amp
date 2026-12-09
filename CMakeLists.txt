@@ -397,7 +397,7 @@ if(APPLE)
     add_dependencies(sign_bundles ${MAGE_BUNDLES})
 endif()
 
-# Two test programs (see tests/): -DMAGE_TESTS=ON
+# Test programs (see tests/): -DMAGE_TESTS=ON
 option(MAGE_TESTS "Build the test programs" OFF)
 if(MAGE_TESTS)
     # Omen's own code: its sounds, files and window.
@@ -406,6 +406,15 @@ if(MAGE_TESTS)
     target_include_directories(OmenCheck PRIVATE src $<TARGET_PROPERTY:MAGEOmen,INCLUDE_DIRECTORIES>)
     target_compile_definitions(OmenCheck PRIVATE $<TARGET_PROPERTY:MAGEOmen,COMPILE_DEFINITIONS>)
     target_link_libraries(OmenCheck PRIVATE MAGEOmen)
+
+    # Draws each plugin's window to a picture, from the plugin's own code.
+    foreach(plugin_target MAGE MAGESpell MAGEAttuner MAGEOrb MAGEFamiliar MAGEHex)
+        juce_add_console_app(${plugin_target}Snap PRODUCT_NAME "${plugin_target}Snap")
+        target_sources(${plugin_target}Snap PRIVATE tests/Snap.cpp)
+        target_include_directories(${plugin_target}Snap PRIVATE src $<TARGET_PROPERTY:${plugin_target},INCLUDE_DIRECTORIES>)
+        target_compile_definitions(${plugin_target}Snap PRIVATE $<TARGET_PROPERTY:${plugin_target},COMPILE_DEFINITIONS>)
+        target_link_libraries(${plugin_target}Snap PRIVATE ${plugin_target})
+    endforeach()
 
     # Loads a finished VST3 the way a DAW does.
     juce_add_console_app(HostCheck PRODUCT_NAME "HostCheck")

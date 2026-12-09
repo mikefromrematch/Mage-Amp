@@ -211,7 +211,8 @@ MainPanel::MainPanel(MageAudioProcessor& p)
             return;
         auto options = juce::MessageBoxOptions::makeOptionsOkCancel(juce::MessageBoxIconType::QuestionIcon,
             "Delete preset", "Delete \"" + name + "\"? This cannot be undone.", "Delete", "Cancel", this);
-        juce::AlertWindow::showAsync(options, [safe = juce::Component::SafePointer<MainPanel>(this), name](int result)
+        const juce::Component::SafePointer<MainPanel> safe(this);   // made out here: Microsoft's compiler gets `this` wrong in a nested capture
+        juce::AlertWindow::showAsync(options, [safe, name](int result)
         {
             if (safe != nullptr && result == 1)
                 safe->processor.presets.deleteUserPreset(name);

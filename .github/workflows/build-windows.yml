@@ -1,4 +1,4 @@
-name: Build MAGE Omen for Windows
+name: Build MAGE for Windows
 
 on:
   # GitHub's own computers, so nothing here touches the Mac runner.
@@ -20,24 +20,45 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -A x64 -DMAGE_TESTS=ON
 
-      - name: Build Omen and the test programs
-        run: cmake --build build --config Release --parallel 4 --target MAGEOmen_Standalone MAGEOmen_VST3 OmenCheck HostCheck
+      - name: Build the apps, the VST3 plugins and the test programs
+        run: >
+          cmake --build build --config Release --parallel 4 --target
+          MAGE_Standalone MAGE_VST3 MAGESpell_Standalone MAGESpell_VST3 MAGEAttuner_Standalone MAGEAttuner_VST3
+          MAGEOrb_Standalone MAGEOrb_VST3 MAGEOmen_Standalone MAGEOmen_VST3 MAGEFamiliar_Standalone MAGEFamiliar_VST3
+          MAGEHex_Standalone MAGEHex_VST3 OmenCheck HostCheck
+          MAGESnap MAGESpellSnap MAGEAttunerSnap MAGEOrbSnap MAGEFamiliarSnap MAGEHexSnap
 
       - name: Test Omen's sounds, files and window
         shell: bash
         run: |
           "$(find build -name OmenCheck.exe | head -1)" tests/omen_levels.txt pictures
 
-      - name: Load the VST3 like a DAW does
+      - name: Load each VST3 like a DAW does
         shell: bash
         run: |
-          "$(find build -name HostCheck.exe | head -1)" "$(find build -type d -path '*/Release/VST3/MAGE Omen.vst3' | head -1)" 36
+          host="$(find build -name HostCheck.exe | head -1)"
+          failed=0
+          for NAME in "MAGE" "MAGE Spell" "MAGE Attuner" "MAGE Orb" "MAGE Omen" "MAGE Familiar" "MAGE Hex"; do
+            echo "== $NAME"
+            "$host" "$(find build -type d -path "*/Release/VST3/$NAME.vst3" | head -1)" 36 || failed=1
+          done
+          exit $failed
+
+      - name: Draw each window
+        shell: bash
+        run: |
+          failed=0
+          for T in MAGE MAGESpell MAGEAttuner MAGEOrb MAGEFamiliar MAGEHex; do
+            "$(find build -name "${T}Snap.exe" | head -1)" "pictures/$T.png" || failed=1
+          done
+          "$(find build -name MAGESnap.exe | head -1)" "pictures/MAGE Fae.png" ampChannel 1 || failed=1
+          exit $failed
 
       - name: Keep the window pictures
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: omen-windows-pictures
+          name: windows-pictures
           path: pictures/*.png
           if-no-files-found: ignore
           retention-days: 14
@@ -49,7 +70,7 @@ jobs:
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: MAGE-Omen-Windows-test
-          path: dist/MAGE Omen/
+          name: MAGE-Windows-test
+          path: dist/MAGE for Windows/
           if-no-files-found: error
           retention-days: 14
