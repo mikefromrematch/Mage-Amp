@@ -1,25 +1,33 @@
-MAGE Omen for Windows (64-bit, Windows 10 or newer)
+MAGE for Windows (64-bit, Windows 10 or newer)
 
 THIS IS A TEST VERSION. It's the first one for Windows, so please say what doesn't work.
 
 What's in here
-  MAGE Omen.exe      the app: double-click to play Omen without a DAW
-  MAGE Omen.vst3     the plugin for your DAW (it's a folder: copy all of it)
+  MAGE.exe            the amp
+  MAGE Spell.exe      glitch, pitch and swell effects
+  MAGE Attuner.exe    the tuner
+  MAGE Orb.exe        the orb effect
+  MAGE Omen.exe       cinematic FX instrument
+  MAGE Familiar.exe   a synth that follows your guitar
+  MAGE Hex.exe        rhythmic effects
+  VST3\               the same seven as plugins for your DAW (each one is a folder: copy all of it)
 
-Install the plugin
-  1. Copy the whole "MAGE Omen.vst3" folder into
+Install the plugins
+  1. Copy the folders inside VST3 into
        C:\Program Files\Common Files\VST3
      Windows asks for permission. Click Continue.
   2. Rescan plug-ins in your DAW, or restart it.
-  3. Omen is an instrument: add it to an instrument or MIDI track, not as an insert effect.
+  3. Omen is an instrument: put it on an instrument or MIDI track. The others are effects.
+     Familiar has to hear the clean guitar (DI), not the amp.
 
-The app
-  The first time, Windows may say it "protected your PC", because this build isn't signed with
+The apps
+  Each .exe runs on its own, without a DAW. Keep them anywhere you like.
+  The first time, Windows may say it "protected your PC", because these builds aren't signed with
   a paid certificate. Click "More info" and then "Run anyway".
-  If you hear nothing, click Options in the top left corner, then Audio/MIDI Settings, and choose your output.
-  Keys 1-8 play the pads, Space is Build & Hit, T is Tape Death and Esc stops.
+  If you hear nothing, click Options in the top left corner, then Audio/MIDI Settings, and choose
+  your audio interface for input and output. An ASIO driver gives the lowest delay.
 
-Your own kits, sounds and renders are in Documents\MAGE.
+Your presets, kits and sounds are in Documents\MAGE.
 
 Remove it
-  Delete "MAGE Omen.vst3" from C:\Program Files\Common Files\VST3, and the app.
+  Delete the MAGE folders from C:\Program Files\Common Files\VST3, and the apps.
