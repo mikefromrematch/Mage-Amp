@@ -3,6 +3,7 @@
 #include "dsp/AmpDSP.h"
 #include "dsp/SpellDSP.h"
 #include "dsp/CabRoom.h"
+#include "dsp/TubeAmp.h"
 #include "orb/OrbDSP.h"
 #include "attuner/TunerEngine.h"
 #include "PresetManager.h"
@@ -102,16 +103,12 @@ private:
     mage::dsp::NoiseGate gate;
     mage::dsp::OctavePedal octave;
     mage::dsp::DrivePedal drive;
-    mage::dsp::Preamp preamp;
-    Biquad bass, middle, treble, presence, depth;   // run at oversampled rate
-    // Arcane's presence and depth work through the power stage (see updateFilters):
-    // these halves go in before the power-stage saturation, presence/depth after it.
-    Biquad presencePre, depthPre;
-    Biquad powerHP, thump, voiceScoop, voiceAir, voiceSub;                          // keep lows out of the power stage, add them back after
-    mage::dsp::DCBlocker powerDC;
-    mage::dsp::CleanPreamp cleanPreamp;             // Fae channel (oversampled)
-    Biquad cleanPresence, cleanDepth;
-    mage::dsp::DCBlocker cleanPowerDC;
+    // Arcane: a circuit model of a high-gain lead amp (dsp/TubeAmp.h).
+    mage::dsp::tube::LeadAmp leadAmp;                 // oversampled rate
+    mage::dsp::tube::LeadAmp::Knobs leadKnobs { -1, -1, -1, -1, -1, -1, -1 };
+    // Fae: a circuit model of a boutique clean amp (dsp/TubeAmp.h).
+    mage::dsp::tube::CleanAmp cleanAmp;               // oversampled rate
+    mage::dsp::tube::CleanAmp::Knobs cleanKnobs { -1, -1, -1, -1, -1, -1, -1 };
     mage::dsp::ShimmerReverb shimmer;
     mage::dsp::Phaser phaser;
     mage::dsp::ChorusVibrato chorus;
@@ -159,16 +156,12 @@ private:
     mage::dsp::OnePole delayDamp[2];
     juce::dsp::Reverb reverb;
 
-    juce::SmoothedValue<float> stage1Gain, stage2Gain, stage3Gain, powerDrive, arcaneMakeup;      // oversampled rate
-    juce::SmoothedValue<float> channelMix, cleanGain, cleanPower, cleanMakeup;      // oversampled rate
+    juce::SmoothedValue<float> channelMix, cleanMakeup;      // oversampled rate
     juce::SmoothedValue<float> shimmerMixS;                // base rate
     juce::SmoothedValue<float> outputGain, octaveMixS, delayMixS, delayFeedbackS, delaySamplesS; // base rate
 
     // Last values used to compute filter coefficients (avoid recomputing every block).
-    float lastBass = -1, lastMid = -1, lastTreble = -1, lastPresence = -1, lastDepth = -1,
-          lastLowCut = -1, lastHighCut = -1, lastDriveTone = -1, lastOctTone = -1,
-          lastCleanBass = -1, lastCleanMid = -1, lastCleanTreble = -1, lastVoiceGain = -1.0f,
-          lastPresenceMaster = -1.0f;
+    float lastLowCut = -1, lastHighCut = -1, lastDriveTone = -1, lastOctTone = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MageAudioProcessor)
 };
