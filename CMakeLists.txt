@@ -416,6 +416,20 @@ if(MAGE_TESTS)
         target_link_libraries(${plugin_target}Snap PRIVATE ${plugin_target})
     endforeach()
 
+    # The lead amp's circuit model, piece by piece.
+    juce_add_console_app(TubeAmpCheck PRODUCT_NAME "TubeAmpCheck")
+    target_sources(TubeAmpCheck PRIVATE tests/TubeAmpCheck.cpp)
+    target_include_directories(TubeAmpCheck PRIVATE src $<TARGET_PROPERTY:MAGE,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(TubeAmpCheck PRIVATE $<TARGET_PROPERTY:MAGE,COMPILE_DEFINITIONS>)
+    target_link_libraries(TubeAmpCheck PRIVATE MAGE)
+
+    # Plays a DI through the amp's voices into WAVs, for listening side by side.
+    juce_add_console_app(AmpRender PRODUCT_NAME "AmpRender")
+    target_sources(AmpRender PRIVATE tests/AmpRender.cpp)
+    target_include_directories(AmpRender PRIVATE src $<TARGET_PROPERTY:MAGE,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(AmpRender PRIVATE $<TARGET_PROPERTY:MAGE,COMPILE_DEFINITIONS>)
+    target_link_libraries(AmpRender PRIVATE MAGE)
+
     # Loads a finished VST3 the way a DAW does.
     juce_add_console_app(HostCheck PRODUCT_NAME "HostCheck")
     juce_generate_juce_header(HostCheck)

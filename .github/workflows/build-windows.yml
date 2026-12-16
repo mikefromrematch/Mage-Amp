@@ -25,8 +25,13 @@ jobs:
           cmake --build build --config Release --parallel 4 --target
           MAGE_Standalone MAGE_VST3 MAGESpell_Standalone MAGESpell_VST3 MAGEAttuner_Standalone MAGEAttuner_VST3
           MAGEOrb_Standalone MAGEOrb_VST3 MAGEOmen_Standalone MAGEOmen_VST3 MAGEFamiliar_Standalone MAGEFamiliar_VST3
-          MAGEHex_Standalone MAGEHex_VST3 OmenCheck HostCheck
+          MAGEHex_Standalone MAGEHex_VST3 OmenCheck HostCheck TubeAmpCheck
           MAGESnap MAGESpellSnap MAGEAttunerSnap MAGEOrbSnap MAGEFamiliarSnap MAGEHexSnap
+
+      - name: Test the amp models against the circuit maths
+        shell: bash
+        run: |
+          "$(find build -name TubeAmpCheck.exe | head -1)"
 
       - name: Test Omen's sounds, files and window
         shell: bash

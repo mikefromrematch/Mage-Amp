@@ -5,6 +5,11 @@ using mage::dsp::dbToGain;
 
 namespace
 {
+    // The lead amp's speaker output, brought to the level the Arcane channel has always had.
+    constexpr float leadLevel = 9.2f;
+    // The clean amp's speaker output, brought to about the level Fae has always had.
+    constexpr float cleanLevel = 2.04f;
+
     // Amp-style 0..10 knob mapped to +/- range in dB around noon.
     float knobDb(float value, float range = 12.0f) { return (value - 5.0f) * (range / 5.0f); }
 }
@@ -326,17 +331,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout MageAudioProcessor::createLa
     return layout;
 }
 
-// How hard the Arcane GAIN knob drives the preamp. Up to 3 it's one for one; from there it
-// climbs slowly so rhythm settings stay tight, then picks up again towards 10.
-static float arcaneDrive(float knob)
+// Fae's level make-up (dB) for VOLUME and MASTER (0..10): the amp gets much louder as
+// they go up, as a real one does; this gives back part of that.
+static float cleanMakeupDb(float volume, float master)
 {
-    const float top = juce::jmax(0.0f, knob - 6.0f);
-    return knob <= 3.0f ? knob : 3.0f + 0.44f * (knob - 3.0f) + 0.05f * top * top;
-}
-
-static float arcaneMakeupDb(float knob)
-{
-    return 4.0f * juce::jlimit(0.0f, 1.0f, (knob - 3.0f) / 2.5f) - 1.2f * juce::jmax(0.0f, knob - 7.2f);
+    // Each is a log pot: its level relative to noon, in dB (floored, so 0 isn't -inf).
+    const auto potDb = [](float knob)
+    {
+        const float amount = (std::pow(10.0f, 0.2f * juce::jlimit(0.0f, 10.0f, knob)) - 1.0f) / 99.0f;
+        return juce::jmax(-40.0f, juce::Decibels::gainToDecibels(amount / (9.0f / 99.0f)));
+    };
+    return -0.75f * (potDb(volume) + potDb(master));
 }
 
 void MageAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock)
@@ -359,21 +364,10 @@ void MageAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock
     gate.prepare(sampleRate);
     octave.prepare(sampleRate);
     drive.prepare(osRate);
-    preamp.prepare(osRate);
-    for (auto* b : { &bass, &middle, &treble, &presence, &depth, &powerHP, &thump, &voiceScoop, &voiceAir, &voiceSub,
-                     &presencePre, &depthPre })
-        b->prepare(osRate);
-    powerHP.setHighPass(65.0f, 0.7f);
-    // Arcane's speaker voicing, on top of the shared cab: a broad low-end thump,
-    // a gentle upper-mid scoop and a little more bite up top. Thump and air ease
-    // off as the gain rises (see updateFilters) so heavy settings stay tight.
-    voiceScoop.setPeak(630.0f, 1.0f, -5.0f);
-    voiceSub.setHighPass(60.0f, 0.7f);   // keeps sub rumble out of the thump
-    powerDC.prepare(osRate);
-    cleanPreamp.prepare(osRate);
-    cleanPresence.prepare(osRate);
-    cleanDepth.prepare(osRate);
-    cleanPowerDC.prepare(osRate);
+    leadAmp.prepare(osRate);
+    leadKnobs = { -1, -1, -1, -1, -1, -1, -1 };
+    cleanAmp.prepare(osRate);
+    cleanKnobs = { -1, -1, -1, -1, -1, -1, -1 };
     shimmer.prepare(sampleRate);
     phaser.prepare(sampleRate);
     chorus.prepare(sampleRate);
@@ -425,22 +419,14 @@ void MageAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock
     reverb.reset();
 
     // Smoothers
-    for (auto* s : { &stage1Gain, &stage2Gain, &stage3Gain, &powerDrive, &arcaneMakeup, &cleanGain, &cleanPower, &cleanMakeup })
-        s->reset(osRate, 0.04);
+    cleanMakeup.reset(osRate, 0.04);
     channelMix.reset(osRate, 0.06);
     for (auto* s : { &outputGain, &octaveMixS, &delayMixS, &delayFeedbackS })
         s->reset(sampleRate, 0.03);
     shimmerMixS.reset(sampleRate, 0.08);
     delaySamplesS.reset(sampleRate, 0.25);
 
-    stage1Gain.setCurrentAndTargetValue(1.0f);
-    stage2Gain.setCurrentAndTargetValue(1.0f);
-    stage3Gain.setCurrentAndTargetValue(1.0f);
-    powerDrive.setCurrentAndTargetValue(1.0f);
-    arcaneMakeup.setCurrentAndTargetValue(1.0f);
-    cleanGain.setCurrentAndTargetValue(1.0f);
-    cleanPower.setCurrentAndTargetValue(1.0f);
-    cleanMakeup.setCurrentAndTargetValue(1.0f);
+    cleanMakeup.setCurrentAndTargetValue(dbToGain(cleanMakeupDb(p->gain->load(), p->master->load())));
     channelMix.setCurrentAndTargetValue(p->ampChannel->load() > 0.5f ? 1.0f : 0.0f);
     shimmerMixS.setCurrentAndTargetValue(0.0f);
     outputGain.setCurrentAndTargetValue(dbToGain(knobDb(p->output->load(), 12.0f) - 10.0f));
@@ -456,46 +442,7 @@ void MageAudioProcessor::updateFilters(bool force)
 {
     auto changed = [force](float& last, float now) { if (force || std::abs(last - now) > 1.0e-4f) { last = now; return true; } return false; };
 
-    if (changed(lastBass, p->bass->load()))         bass.setLowShelf(110.0f, 0.7f, knobDb(lastBass));
-    if (changed(lastMid, p->mid->load()))           middle.setPeak(700.0f, 0.7f, knobDb(lastMid));
-    if (changed(lastTreble, p->treble->load()))     treble.setHighShelf(3200.0f, 0.7f, knobDb(lastTreble));
-    // Arcane PRESENCE goes into the power-stage saturation, so a boost there adds grit
-    // rather than just treble. On top of that it bites harder as MASTER goes up: past
-    // master 4 an extra share (up to +60% at 10) is added after the saturation.
-    // At low master it measures as before; at noon nothing changes at any master.
-    const bool presenceMoved = changed(lastPresence, p->presence->load());
-    const bool masterMoved = changed(lastPresenceMaster, p->master->load());
-    if (presenceMoved || masterMoved)
-    {
-        const float db = knobDb(lastPresence, 9.0f);
-        const float bite = 0.6f * juce::jlimit(0.0f, 1.0f, (lastPresenceMaster - 4.0f) / 6.0f);
-        presencePre.setHighShelf(3800.0f, 0.6f, db);
-        presence.setHighShelf(3800.0f, 0.6f, bite * db);
-    }
-    if (presenceMoved)
-        cleanPresence.setHighShelf(4500.0f, 0.6f, knobDb(lastPresence, 8.0f));
-    if (changed(lastVoiceGain, p->gain->load()))
-    {
-        const float over = juce::jmax(0.0f, arcaneDrive(lastVoiceGain) - 5.8f);
-        thump.setPeak(80.0f, 0.5f, 13.0f - 1.2f * over);
-        voiceAir.setHighShelf(5000.0f, 0.7f, 7.5f - 1.8f * over);
-    }
-    if (changed(lastDepth, p->depth->load()))
-    {
-        // Arcane DEPTH is driven into the power stage harder than it's heard (130%, with
-        // the extra 30% taken back out afterwards): clean it measures as before, cranked
-        // a depth boost gets squeezed so the low end tightens up.
-        depthPre.setPeak(100.0f, 0.8f, 1.3f * knobDb(lastDepth, 9.0f));
-        depth.setPeak(100.0f, 0.8f, -0.3f * knobDb(lastDepth, 9.0f));
-        cleanDepth.setPeak(100.0f, 0.8f, knobDb(lastDepth, 7.0f));
-    }
-    {
-        const bool a = changed(lastCleanBass, p->bass->load());
-        const bool b = changed(lastCleanMid, p->mid->load());
-        const bool c = changed(lastCleanTreble, p->treble->load());
-        if (a || b || c)
-            cleanPreamp.setTone(lastCleanBass, lastCleanMid, lastCleanTreble);
-    }
+    // (Both channels' tone controls live inside their amp models, dsp/TubeAmp.h.)
     if (changed(lastLowCut, p->lowCut->load()))
     {
         lowCut1.setHighPass(lastLowCut, 0.54f);
@@ -660,22 +607,26 @@ void MageAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
 
     // ---- Oversampled amp: preamp -> tone stack -> power amp ----
     const float gainKnob = P.gain->load();
-    // Arcane: see arcaneDrive(). Every stage clips a little instead of everything at once,
-    // so pick attack and the gaps between chugs survive at rhythm settings.
-    const float driveKnob = arcaneDrive(gainKnob);
-    const float hot = juce::jmax(0.0f, driveKnob - 5.0f);
-    stage1Gain.setTargetValue(dbToGain(4.0f + driveKnob * 2.6f + hot * 1.2f));
-    stage2Gain.setTargetValue(dbToGain(-4.0f + driveKnob * 2.2f + hot * 1.0f));
-    stage3Gain.setTargetValue(dbToGain(-14.0f + driveKnob * 1.8f));
-    // Less clipping is quieter; this gives most of that back without running out of headroom.
-    arcaneMakeup.setTargetValue(dbToGain(arcaneMakeupDb(gainKnob)));
-    powerDrive.setTargetValue(dbToGain(-10.0f + P.master->load() * 1.6f));
-    cleanGain.setTargetValue(dbToGain(-7.0f + gainKnob * 1.7f));
-    cleanPower.setTargetValue(dbToGain(-5.0f + P.master->load() * 1.0f));
-    // Level-match the clean channel: give back part of the gain/master boost so the
-    // knobs mostly change character, not loudness.
-    cleanMakeup.setTargetValue(dbToGain(4.5f - 0.6f * (gainKnob * 1.7f - 7.0f) - 0.5f * (P.master->load() - 5.0f)));
+    // Fae: give back part of the VOLUME / MASTER boost so they mostly change character, not loudness.
+    cleanMakeup.setTargetValue(dbToGain(cleanMakeupDb(gainKnob, P.master->load())));
     channelMix.setTargetValue(fae ? 1.0f : 0.0f);
+    {
+        // Both amps take the same seven knobs, 0..1.
+        const double kn[] = { gainKnob * 0.1, P.bass->load() * 0.1, P.mid->load() * 0.1, P.treble->load() * 0.1,
+                              P.presence->load() * 0.1, P.depth->load() * 0.1, P.master->load() * 0.1 };
+        const auto update = [&kn](auto& amp, auto& last)
+        {
+            const std::remove_reference_t<decltype(last)> k { kn[0], kn[1], kn[2], kn[3], kn[4], kn[5], kn[6] };
+            if (k.gain != last.gain || k.bass != last.bass || k.mid != last.mid || k.treble != last.treble
+                || k.presence != last.presence || k.depth != last.depth || k.master != last.master)
+            {
+                last = k;
+                amp.setKnobs(k);
+            }
+        };
+        update(leadAmp, leadKnobs);
+        update(cleanAmp, cleanKnobs);
+    }
 
     float* chans[] = { m };
     juce::dsp::AudioBlock<float> monoBlock(chans, 1, static_cast<size_t>(n));
@@ -688,31 +639,9 @@ void MageAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         const float cm = channelMix.getNextValue();   // 0 = Arcane, 1 = Fae (crossfades on switch)
         float arcane = 0.0f, clean = 0.0f;
         if (cm < 1.0f)
-        {
-            float x = preamp.process(in, stage1Gain.getNextValue(), stage2Gain.getNextValue(), stage3Gain.getNextValue());
-            x = bass.process(x);
-            x = middle.process(x);
-            x = treble.process(x);
-            // Power amp: master pushes the output stage into saturation. Presence and
-            // depth work through it (see updateFilters), so they react to MASTER.
-            x = presencePre.process(depthPre.process(powerHP.process(x)));
-            x = mage::dsp::tubeClip(x * powerDrive.getNextValue() * 1.3f, 0.03f);
-            x = powerDC.process(x);
-            x = presence.process(x);
-            x = depth.process(x);
-            x = voiceAir.process(voiceScoop.process(thump.process(voiceSub.process(x))));
-            arcane = x * 0.66f * arcaneMakeup.getNextValue();
-        }
+            arcane = (float)leadAmp.process(in) * leadLevel;   // the lead amp circuit (dsp/TubeAmp.h)
         if (cm > 0.0f)
-        {
-            // Fae clean: headroom-rich power stage that only blooms when the master is up.
-            float x = cleanPreamp.process(in, cleanGain.getNextValue());
-            x = mage::dsp::tubeClip(x * cleanPower.getNextValue(), 0.04f);
-            x = cleanPowerDC.process(x);
-            x = cleanPresence.process(x);
-            x = cleanDepth.process(x);
-            clean = x * 1.25f * cleanMakeup.getNextValue();
-        }
+            clean = (float)cleanAmp.process(in) * cleanLevel * cleanMakeup.getNextValue();   // the clean amp circuit
         u[i] = arcane + (clean - arcane) * cm;
     }
     oversampler.processSamplesDown(monoBlock);
