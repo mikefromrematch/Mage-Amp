@@ -120,6 +120,10 @@ int main(int argc, char** argv)
             if (auto* p = dynamic_cast<juce::RangedAudioParameter*>(state.getParameter(id)))
                 p->setValueNotifyingHost(p->convertTo0to1(v));
         };
+        // A fresh instance opens on the first factory preset; start from plain defaults
+        // instead, so a render is exactly the settings given here.
+        for (auto* param : amp->getParameters())
+            param->setValueNotifyingHost(param->getDefaultValue());
         for (int a = 3; a + 1 < argc; a += 2)
             set(argv[a], juce::String(argv[a + 1]).getFloatValue());
         const int block = 256;

@@ -312,6 +312,7 @@ struct PowerVoicing
 {
     double otLowHz = 38.0, otHighHz = 9000.0;                   // what the output transformer passes
     double speakerLowHz = 105.0, speakerLowQ = 1.3, speakerLowGain = 1.3;   // the speaker's bass resonance
+    double speakerBodyHz = 250.0, speakerBodyQ = 0.9, speakerBodyGain = 1.0; // cone and cab's low-mid weight (acoustic)
     double speakerMidHz = 1600.0, speakerMidQ = 0.9, speakerMidGain = 1.4;  // the cone's upper-mid bark
     double speakerHighHz = 2500.0, speakerHighGain = 1.1;       // its rising top
     double presenceHz = 3200.0, presenceDb = 16.0;              // most PRESENCE takes out of the feedback
@@ -332,7 +333,7 @@ public:
         otHigh.set(fs, voicing.otHighHz);
         fbLow.set(fs, 22000.0);
         auto spec = juce::dsp::ProcessSpec { fs, 1, 1 };
-        for (auto* f : { &speakerLow, &speakerMid, &speakerHigh, &presenceFb, &depthFb })
+        for (auto* f : { &speakerLow, &speakerBody, &speakerMid, &speakerHigh, &presenceFb, &depthFb })
         {
             f->prepare(spec);
             f->reset();
@@ -340,6 +341,7 @@ public:
         // The speaker's impedance bump and rising top end, seen through modest damping.
         const auto& v = voicing;
         *speakerLow.coefficients = Coeffs::makePeakFilter(fs, v.speakerLowHz, v.speakerLowQ, v.speakerLowGain);
+        *speakerBody.coefficients = Coeffs::makePeakFilter(fs, v.speakerBodyHz, v.speakerBodyQ, v.speakerBodyGain);
         *speakerMid.coefficients = Coeffs::makePeakFilter(fs, v.speakerMidHz, v.speakerMidQ, v.speakerMidGain);
         *speakerHigh.coefficients = Coeffs::makeHighShelf(fs, v.speakerHighHz, 0.6, v.speakerHighGain);
         sagAttack = std::exp(-1.0 / (fs * v.sagAttackSec));
@@ -353,7 +355,7 @@ public:
         for (auto* f : { &otLow1, &otLow2 }) f->reset();
         otHigh.reset();
         fbLow.reset();
-        for (auto* f : { &speakerLow, &speakerMid, &speakerHigh, &presenceFb, &depthFb }) f->reset();
+        for (auto* f : { &speakerLow, &speakerBody, &speakerMid, &speakerHigh, &presenceFb, &depthFb }) f->reset();
         feedback = 0.0;
         supply = 1.0;
         draw = idleDraw();
@@ -385,7 +387,9 @@ public:
         y = otHigh.process(otLow2.process(otLow1.process(y)));
         y = speakerHigh.processSample(speakerMid.processSample(speakerLow.processSample(y)));
         feedback = fbLow.process(depthFb.processSample(presenceFb.processSample(y)));
-        return y;
+        // The cone and cabinet's own acoustic weight: the feedback only sees the voltage at
+        // the speaker terminals, so this is outside the loop and isn't flattened by it.
+        return speakerBody.processSample(y);
     }
 
     PowerVoicing voicing;
@@ -403,7 +407,7 @@ private:
     double fs = 192000.0;
     OnePoleHP otLow1, otLow2;
     OnePoleLP otHigh, fbLow;
-    juce::dsp::IIR::Filter<double> speakerLow, speakerMid, speakerHigh, presenceFb, depthFb;
+    juce::dsp::IIR::Filter<double> speakerLow, speakerBody, speakerMid, speakerHigh, presenceFb, depthFb;
     double feedback = 0.0, supply = 1.0, draw = 0.0, sagAttack = 0.0, sagRelease = 0.0;
 };
 
@@ -428,6 +432,9 @@ public:
         const StageCircuit circuits[] = { v1a, v1b, v2a, v2b };
         for (size_t k = 0; k < stages.size(); ++k)
             stages[k].setCircuit(circuits[k], sharedTable(circuits[k]));
+        // Body: low-mid weight added after the distortion (power amp, transformer and a
+        // closed-back cab), so it fills out the sound without loosening the chugs.
+        power.voicing.speakerBodyGain = 1.7;   // +4.6 dB around 250 Hz
     }
 
     void prepare(double sampleRate)
@@ -468,8 +475,13 @@ public:
         power.setKnobs(k.presence, k.depth);
         // PREAMP: a log pot between V1A and V1B, with a bright cap across its top half
         // that lets treble past as it's turned down (and does nothing flat out).
+        // Its taper eases off past 6, so the top of the knob adds saturation more gently
+        // (half the dB per turn): 10 lands about where 8 used to.
         const double g = juce::jlimit(0.0, 1.0, k.gain);
-        gainAmount = (std::pow(10.0, 2.0 * g) - 1.0) / 99.0;
+        const auto logPot = [](double x) { return (std::pow(10.0, 2.0 * x) - 1.0) / 99.0; };
+        constexpr double knee = 0.6;
+        gainAmount = g <= knee ? logPot(g)
+                               : logPot(knee) * std::sqrt(logPot(g) / logPot(knee));
         // Wiper volts = lower / (lower + (upper || bright cap)):
         //   (lower + s lower upper C) / ((lower + upper) + s lower upper C).
         const double pot = 1e6, cap = 470e-12;
