@@ -6,7 +6,7 @@ using mage::dsp::dbToGain;
 namespace
 {
     // The lead amp's speaker output, brought to the level the Arcane channel has always had.
-    constexpr float leadLevel = 9.2f;
+    constexpr float leadLevel = 8.2f;
     // The clean amp's speaker output, brought to about the level Fae has always had.
     constexpr float cleanLevel = 2.04f;
 
